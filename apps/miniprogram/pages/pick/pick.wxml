@@ -1,0 +1,178 @@
+<template name="liveMatchCard">
+  <view class="live-card">
+    <view class="live-head">
+      <view class="live-head__meta">
+        <text class="live-court">{{item.court || item.roundLabel || '场地待定'}}</text>
+        <text class="muted" wx:if="{{item.startAtText}}">{{item.startAtText}}</text>
+        <text class="muted" wx:elif="{{item.startHint}}">{{item.startHint}}</text>
+        <text class="muted" wx:if="{{item.startAtLocal}}">上海 {{item.startAtLocal}}</text>
+      </view>
+      <view class="live-status {{item.statusClass}}">{{item.statusText}}</view>
+    </view>
+    <view class="live-score" wx:if="{{item.scoreText}}">{{item.scoreText}}</view>
+    <view class="pick-players" wx:if="{{item.players[0] && item.players[1]}}">
+      <view
+        class="pick-player {{item.players[0].consumed ? 'is-consumed' : ''}} {{mainPlayerId === item.players[0].id ? 'is-main' : ''}} {{altPlayerId === item.players[0].id ? 'is-alt' : ''}} {{item.status === 'in_progress' ? 'is-started' : ''}} {{item.players[0].isWinner ? 'is-winner' : ''}} {{item.players[0].isLoser ? 'is-loser' : ''}}"
+        data-match-id="{{item.id}}"
+        data-player-id="{{item.players[0].id}}"
+        data-consumed="{{item.players[0].consumed}}"
+        data-pickable="{{item.pickable}}"
+        bindtap="onTapPlayer"
+      >
+        <image class="player-avatar" src="{{item.players[0].photo || playerPlaceholder}}" mode="aspectFill" />
+        <view class="player-meta">
+          <text class="player-name">{{item.players[0].name}}<text class="win-mark" wx:if="{{item.players[0].isWinner}}">胜</text></text>
+          <text class="muted" wx:if="{{item.players[0].rank}}">R{{item.players[0].rank}}</text>
+        </view>
+        <text class="badge" wx:if="{{mainPlayerId === item.players[0].id}}">主选</text>
+        <text class="badge badge-alt" wx:if="{{altPlayerId === item.players[0].id}}">备选</text>
+      </view>
+      <text class="muted vs">vs</text>
+      <view
+        class="pick-player {{item.players[1].consumed ? 'is-consumed' : ''}} {{mainPlayerId === item.players[1].id ? 'is-main' : ''}} {{altPlayerId === item.players[1].id ? 'is-alt' : ''}} {{item.status === 'in_progress' ? 'is-started' : ''}} {{item.players[1].isWinner ? 'is-winner' : ''}} {{item.players[1].isLoser ? 'is-loser' : ''}}"
+        data-match-id="{{item.id}}"
+        data-player-id="{{item.players[1].id}}"
+        data-consumed="{{item.players[1].consumed}}"
+        data-pickable="{{item.pickable}}"
+        bindtap="onTapPlayer"
+      >
+        <image class="player-avatar" src="{{item.players[1].photo || playerPlaceholder}}" mode="aspectFill" />
+        <view class="player-meta">
+          <text class="player-name">{{item.players[1].name}}<text class="win-mark" wx:if="{{item.players[1].isWinner}}">胜</text></text>
+          <text class="muted" wx:if="{{item.players[1].rank}}">R{{item.players[1].rank}}</text>
+        </view>
+        <text class="badge" wx:if="{{mainPlayerId === item.players[1].id}}">主选</text>
+        <text class="badge badge-alt" wx:if="{{altPlayerId === item.players[1].id}}">备选</text>
+      </view>
+    </view>
+  </view>
+</template>
+
+<view class="page">
+  <view class="identity-bar">
+    <view>
+      <view class="identity-bar__who">{{nickname || '未登录'}} 的选人</view>
+      <view class="identity-bar__hint">{{mode === 'history' ? '看签表 · 只读' : '在签表上点选'}}</view>
+    </view>
+  </view>
+
+  <view class="panel" wx:if="{{emptyHint}}">
+    <view class="panel__title">暂无选人数据</view>
+    <view class="muted">{{emptyHint}}</view>
+    <view class="btn-primary" style="margin-top: 16rpx;" bindtap="goCalendar">打开赛历</view>
+  </view>
+
+  <block wx:if="{{!emptyHint}}">
+    <view class="panel pick-hero">
+      <view class="pick-hero__row">
+        <view>
+          <view class="panel__title" style="margin-bottom: 0;">{{entry.tournamentName || '今日选人'}}</view>
+          <view class="muted" style="margin-top: 8rpx;" wx:if="{{mode === 'live'}}">
+            {{matchDay.dayLabel || ('第 ' + matchDay.dayIndex + ' 日')}} · {{matchDay.roundLabel || liveInfo.roundLabel}}
+          </view>
+          <view class="muted" style="margin-top: 8rpx;" wx:else>
+            {{entry.tour || ''}} · {{liveInfo.roundLabel || '本轮'}} · {{entry.status === 'alive' ? '在赛' : '已出局'}}
+          </view>
+        </view>
+        <view class="pick-hero__link" bindtap="goBoard">完整签表</view>
+      </view>
+      <view class="live-sync" wx:if="{{liveInfo.summary}}">{{liveInfo.summary}}</view>
+      <view class="tag tag--locked" style="margin-top: 12rpx;" wx:if="{{locked && mode === 'live'}}">已锁选</view>
+      <view class="tag" style="margin-top: 12rpx;" wx:if="{{mode === 'history'}}">只读回顾</view>
+    </view>
+
+    <view class="entry-switch" wx:if="{{entryOptions.length > 1}}">
+      <view
+        class="entry-switch__chip {{entry.id === item.id ? 'is-on' : ''}}"
+        wx:for="{{entryOptions}}"
+        wx:key="id"
+        data-id="{{item.id}}"
+        bindtap="onSwitchEntry"
+      >{{item.tour}}</view>
+    </view>
+
+    <view class="panel pick-bar" wx:if="{{mode === 'live'}}">
+      <view class="summary-row">
+        <text class="summary-label">主选</text>
+        <text>{{mainLabel || '未选 · 点签表上的球员'}}</text>
+      </view>
+      <view class="summary-row">
+        <text class="summary-label">备选</text>
+        <text>{{altLabel || '未选（可选）'}}</text>
+      </view>
+      <view class="mode-switch" wx:if="{{!locked}}" style="margin-top: 16rpx;">
+        <view class="mode-btn {{selectMode === 'main' ? 'is-on' : ''}}" data-mode="main" bindtap="setMode">选主选</view>
+        <view class="mode-btn {{selectMode === 'alt' ? 'is-on' : ''}}" data-mode="alt" bindtap="setMode">选备选</view>
+      </view>
+      <view class="hint" wx:if="{{pendingHint}}" style="margin-top: 12rpx;">{{pendingHint}}</view>
+    </view>
+
+    <block wx:if="{{showDraw}}">
+      <view class="draw-half" wx:for="{{drawHalves}}" wx:for-item="half" wx:key="id">
+        <view class="draw-half__title">{{half.title}}</view>
+        <view class="draw-quarter" wx:for="{{half.quarters}}" wx:for-item="quarter" wx:key="id">
+          <view class="draw-quarter__head">
+            <text class="draw-quarter__name">{{quarter.title}}</text>
+            <text class="draw-quarter__next" wx:if="{{quarter.nextHint}}">{{quarter.nextHint}}</text>
+          </view>
+          <view class="draw-rail">
+            <block wx:for="{{quarter.matches}}" wx:for-item="item" wx:key="id">
+              <template is="liveMatchCard" data="{{item:item, mainPlayerId:mainPlayerId, altPlayerId:altPlayerId, playerPlaceholder:playerPlaceholder}}" />
+            </block>
+          </view>
+        </view>
+      </view>
+    </block>
+
+    <block wx:if="{{mode === 'history'}}">
+      <view class="panel">
+        <view class="panel__title">我的选人轨迹</view>
+        <view class="pick-list" wx:if="{{pickTrail.length}}">
+          <view class="pick-row {{cell.markClass}}" wx:for="{{pickTrail}}" wx:for-item="cell" wx:key="dayIndex">
+            <view class="pick-day">
+              <text class="pick-day__d">{{cell.dayLabel}}</text>
+              <text class="muted pick-day__round">{{cell.roundLabel}}</text>
+            </view>
+            <view class="pick-name">{{cell.playerName}}</view>
+            <view class="pick-mark">{{cell.mark}}</view>
+          </view>
+        </view>
+        <view class="muted" wx:else>本站暂无选人记录</view>
+      </view>
+    </block>
+
+    <block wx:if="{{mode === 'live'}}">
+      <view class="panel">
+        <view class="panel__title">消耗池</view>
+        <view class="muted" style="margin-bottom: 12rpx;">幸存后入池，本站不可再选。</view>
+        <block wx:if="{{consumedPlayers.length}}">
+          <view class="consumed-item" wx:for="{{consumedPlayers}}" wx:key="id">
+            <image class="player-avatar player-avatar--sm" src="{{item.photo || playerPlaceholder}}" mode="aspectFill" />
+            <view class="consumed-meta">
+              <text>{{item.name}}</text>
+              <text class="muted" wx:if="{{item.note}}">{{item.note}}</text>
+            </view>
+          </view>
+        </block>
+        <view class="muted" wx:else>空池</view>
+      </view>
+
+      <view class="panel" wx:if="{{altPlayerId && !locked}}">
+        <view class="switch-row">
+          <view>
+            <view>对手换人时启用备选</view>
+            <view class="muted">赛前对手退赛并产生新对手时生效</view>
+          </view>
+          <switch checked="{{useAltOnOpponentChange}}" bindchange="onToggleAltSwitch" color="#1E7A4A" />
+        </view>
+      </view>
+
+      <view class="panel actions">
+        <view class="btn-primary {{submitting || locked ? 'is-disabled' : ''}}" bindtap="onSubmit">{{locked ? '已锁选' : '提交选择'}}</view>
+        <view class="btn-ghost" style="margin-top: 16rpx;" bindtap="onClearAlt" wx:if="{{!locked}}">清除备选</view>
+        <view class="btn-ghost" style="margin-top: 16rpx;" bindtap="onClearAll" wx:if="{{!locked}}">清空并重置</view>
+        <view class="btn-ghost" style="margin-top: 16rpx;" bindtap="goRules">查看规则</view>
+      </view>
+    </block>
+  </block>
+</view>

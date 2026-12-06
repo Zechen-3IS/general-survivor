@@ -1,0 +1,68 @@
+<view class="page">
+  <view class="panel" wx:if="{{loading}}">
+    <view class="muted">加载中…</view>
+  </view>
+
+  <block wx:elif="{{error}}">
+    <view class="panel">
+      <view class="muted">{{error}}</view>
+    </view>
+  </block>
+
+  <block wx:else>
+    <view class="panel">
+      <view class="panel__title">{{nickname}}</view>
+      <view class="muted" style="margin-bottom: 8rpx;">{{modeLabel}} · {{tour}} 线</view>
+      <view class="hero-row">
+        <view>
+          <view class="muted">名次</view>
+          <view class="hero-num">{{rankText}}</view>
+        </view>
+        <view>
+          <view class="muted">{{pointsLabel}}</view>
+          <view class="hero-num">{{points}}</view>
+        </view>
+        <view>
+          <view class="muted">计入站数</view>
+          <view class="hero-num">{{countedCount}}</view>
+        </view>
+      </view>
+      <view class="muted" style="margin-top: 12rpx;">窗口 {{windowStart}} → {{asOf}}</view>
+    </view>
+
+    <view class="panel">
+      <view class="panel__title">计入（{{countedCount}}）</view>
+      <view class="station" wx:for="{{counted}}" wx:key="itemKey">
+        <view class="station__top">
+          <view class="station__name">{{item.name}}</view>
+          <view class="station__pts">{{item.points}}</view>
+        </view>
+        <view class="muted">
+          {{item.tour}} {{item.level}}
+          <text wx:if="{{item.endDate}}"> · {{item.endDate}}</text>
+        </view>
+        <view class="tag-line">{{item.reasonLabel}}</view>
+        <view class="muted" wx:if="{{item.live}}">进行中 · {{item.dayLabel}}</view>
+        <view class="muted" wx:elif="{{item.status}}">
+          本站 {{item.status}} · {{item.draw}} · {{item.dayLabel}}
+        </view>
+      </view>
+      <view class="muted" wx:if="{{!counted.length}}">无计入站</view>
+    </view>
+
+    <view class="panel" wx:if="{{dropped.length}}">
+      <view class="panel__title">未计入（{{droppedCount}}）</view>
+      <view class="station station--dim" wx:for="{{dropped}}" wx:key="itemKey">
+        <view class="station__top">
+          <view class="station__name">{{item.name}}</view>
+          <view class="station__pts">{{item.points}}</view>
+        </view>
+        <view class="muted">
+          {{item.tour}} {{item.level}}
+          <text wx:if="{{item.endDate}}"> · {{item.endDate}}</text>
+        </view>
+        <view class="tag-line">{{item.reasonLabel || '未计入'}}</view>
+      </view>
+    </view>
+  </block>
+</view>

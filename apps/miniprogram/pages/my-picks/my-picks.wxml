@@ -1,0 +1,94 @@
+<view class="page">
+  <view class="identity-bar">
+    <view>
+      <view class="identity-bar__who">{{nickname || '未登录'}} 的选人</view>
+      <view class="identity-bar__hint">历史回顾 · 只读</view>
+    </view>
+  </view>
+
+  <view class="panel" wx:if="{{loading}}">
+    <view class="muted">加载中…</view>
+  </view>
+
+  <view class="panel" wx:elif="{{notEntered}}">
+    <view class="panel__title">{{tournament.nameZh || tournament.name || '本站'}}</view>
+    <view class="muted">{{tournament.tour || ''}}{{tournament.level ? ' · ' + tournament.level : ''}}</view>
+    <view class="not-entered">未参赛</view>
+    <view class="muted" style="margin-top: 12rpx;">你没有报名本站，因此没有选人轨迹。</view>
+    <view class="btn-ghost" style="margin-top: 24rpx;" bindtap="goBoard">查看全站选人与积分</view>
+  </view>
+
+  <view class="panel" wx:elif="{{error && !entry.id}}">
+    <view class="panel__title">无法查看</view>
+    <view class="muted">{{error}}</view>
+    <view class="btn-ghost" style="margin-top: 16rpx;" bindtap="onRetry">重试</view>
+  </view>
+
+  <block wx:else>
+    <view class="panel">
+      <view class="panel__title">{{tournament.name || entry.tournamentName || '本站'}}</view>
+      <view class="muted">
+        {{entry.tour || tournament.tour || ''}}
+        <text wx:if="{{entry.draw}}"> · {{entry.draw === 'qual' ? '资格赛报名' : '正赛'}}</text>
+        · {{entry.status === 'alive' ? '在赛' : '已出局'}}
+        · 本站 {{entry.tournamentPoints || 0}} 分
+        · 奖 {{entry.tournamentPrize || 0}}
+      </view>
+    </view>
+
+    <view class="panel">
+      <view class="panel__title">我的选人轨迹</view>
+      <view class="muted" wx:if="{{emptyHint}}" style="margin-bottom: 12rpx;">{{emptyHint}}</view>
+      <view class="trail" wx:if="{{pickTrail.length}}">
+        <view class="trail-row {{cell.markClass}}" wx:for="{{pickTrail}}" wx:for-item="cell" wx:for-index="idx" wx:key="dayIndex">
+          <view class="trail-avatar-wrap">
+            <image
+              class="trail-avatar"
+              src="{{cell.photo}}"
+              mode="aspectFill"
+              lazy-load="{{false}}"
+              data-index="{{idx}}"
+              data-kind="trail"
+              binderror="onAvatarError"
+            />
+          </view>
+          <view class="trail-body">
+            <view class="trail-top">
+              <text class="trail-day">{{cell.dayLabel}}</text>
+              <text class="muted">{{cell.roundLabel}}</text>
+            </view>
+            <view class="trail-name">{{cell.playerName}}</view>
+            <view class="muted trail-msg" wx:if="{{cell.message}}">{{cell.message}}</view>
+          </view>
+          <view class="trail-mark">{{cell.mark}}</view>
+        </view>
+      </view>
+    </view>
+
+    <view class="panel" wx:if="{{consumedPlayers.length && !pickTrail.length}}">
+      <view class="panel__title">消耗池</view>
+      <view class="consumed-item" wx:for="{{consumedPlayers}}" wx:key="id" wx:for-index="cidx">
+        <view class="trail-avatar-wrap trail-avatar-wrap--sm">
+          <image
+            class="trail-avatar"
+            src="{{item.photo}}"
+            mode="aspectFill"
+            lazy-load="{{false}}"
+            data-index="{{cidx}}"
+            data-kind="consumed"
+            binderror="onAvatarError"
+          />
+        </view>
+        <view class="consumed-meta">
+          <text>{{item.name}}</text>
+          <text class="muted" wx:if="{{item.note}}">{{item.note}}</text>
+        </view>
+      </view>
+    </view>
+
+    <view class="panel actions">
+      <view class="btn-primary" bindtap="goBoard">查看全站选人与积分</view>
+      <view class="muted" style="margin-top: 12rpx; text-align: center;">全站榜沿用现有列表样式，不含头像</view>
+    </view>
+  </block>
+</view>

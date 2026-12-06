@@ -1,0 +1,50 @@
+.hero-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16rpx;
+  margin-top: 16rpx;
+}
+
+.hero-num {
+  margin-top: 6rpx;
+  font-size: 36rpx;
+  font-weight: 700;
+  color: var(--color-brand);
+}
+
+.station {
+  padding: 18rpx 0;
+  border-bottom: 1rpx solid var(--color-line);
+}
+
+.station:last-child {
+  border-bottom: none;
+}
+
+.station--dim {
+  opacity: 0.72;
+}
+
+.station__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 16rpx;
+}
+
+.station__name {
+  font-weight: 600;
+  min-width: 0;
+}
+
+.station__pts {
+  font-size: 30rpx;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.tag-line {
+  margin-top: 6rpx;
+  font-size: 22rpx;
+  color: var(--color-brand);
+}

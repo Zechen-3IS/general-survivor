@@ -1,0 +1,108 @@
+.shop-hero {
+  margin-bottom: 20rpx;
+}
+
+.shop-hero .hero__sub {
+  font-size: 24rpx;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.shop-tip {
+  margin-bottom: 16rpx;
+  font-size: 22rpx;
+  line-height: 1.4;
+}
+
+.sku-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16rpx;
+}
+
+.sku-card {
+  width: calc(50% - 8rpx);
+  box-sizing: border-box;
+  overflow: hidden;
+  background: #fff;
+  border: 1rpx solid var(--color-line);
+  border-radius: 16rpx;
+}
+
+.sku-card__art-box {
+  height: 200rpx;
+  padding: 10rpx;
+  background: linear-gradient(180deg, #f8f6f0 0%, #f3f0e8 100%);
+  box-sizing: border-box;
+}
+
+.sku-card__art {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.sku-card__body {
+  padding: 12rpx 14rpx 14rpx;
+}
+
+.sku-card__title {
+  font-size: 24rpx;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--color-ink);
+  min-height: 64rpx;
+}
+
+.sku-card__foot {
+  margin-top: 8rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8rpx;
+}
+
+.sku-price {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: var(--color-brand-deep);
+}
+
+.sku-buy {
+  flex-shrink: 0;
+  min-width: 88rpx;
+  text-align: center;
+  padding: 8rpx 18rpx;
+  border-radius: 999rpx;
+  background: var(--color-brand);
+  color: #fff;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.sku-buy.is-disabled {
+  background: #9ca3af;
+}
+
+.tier-gs .sku-card__title {
+  color: #5b21b6;
+}
+
+.tier-masters .sku-card__title {
+  color: #92400e;
+}
+
+.tier-500 .sku-card__title {
+  color: #9a3412;
+}
+
+.tier-250 .sku-card__title {
+  color: #115e59;
+}
+
+.tier-qual .sku-card__title {
+  color: #0369a1;
+}

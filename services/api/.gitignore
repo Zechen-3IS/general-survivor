@@ -1,0 +1,5 @@
+.venv/
+__pycache__/
+*.pyc
+survivor_f3.db
+.pytest_cache/

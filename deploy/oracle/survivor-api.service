@@ -1,0 +1,17 @@
+[Unit]
+Description=签表幸存者 FastAPI
+After=network.target
+
+[Service]
+Type=simple
+User=survivor
+Group=survivor
+WorkingDirectory=/home/ubuntu/survivor-api
+EnvironmentFile=/etc/survivor-api.env
+ExecStart=/home/ubuntu/survivor-api/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8001 --workers 1
+Restart=always
+RestartSec=3
+# live_poller 在进程内跑，保持单 worker
+
+[Install]
+WantedBy=multi-user.target

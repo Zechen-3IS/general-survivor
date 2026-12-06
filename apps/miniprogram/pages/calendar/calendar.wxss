@@ -1,0 +1,106 @@
+/* 赛历：周分区 + 线内同周并排 */
+
+.week-block {
+  margin-bottom: 28rpx;
+}
+
+.week-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16rpx;
+  padding: 0 4rpx 12rpx;
+}
+
+.week-head__title {
+  font-size: 28rpx;
+  font-weight: 700;
+  color: var(--color-brand-deep);
+  letter-spacing: 0.5rpx;
+}
+
+.week-head__meta {
+  font-size: 22rpx;
+  color: var(--color-muted);
+  flex-shrink: 0;
+}
+
+.week-body {
+  background: var(--color-surface);
+  border: 1rpx solid var(--color-line);
+  border-radius: 16rpx;
+  padding: 8rpx 28rpx;
+}
+
+.event-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16rpx;
+  padding: 22rpx 0;
+}
+
+.event-row--line {
+  border-bottom: 1rpx solid var(--color-line);
+}
+
+.event-row--tap:active {
+  opacity: 0.72;
+}
+
+.enter {
+  margin-top: 8rpx;
+  color: var(--color-brand);
+  font-weight: 600;
+  font-size: 24rpx;
+}
+
+.event-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.event-name {
+  font-weight: 600;
+  font-size: 30rpx;
+}
+
+.error-panel {
+  border-color: rgba(180, 83, 9, 0.35);
+  background: #fff7ed;
+}
+
+.filter-row {
+  display: flex;
+  gap: 12rpx;
+  margin-top: 16rpx;
+}
+
+.filter-row--season {
+  margin-top: 20rpx;
+}
+
+.filter-row--season .filter-chip {
+  flex: 0 0 auto;
+  min-width: 140rpx;
+  padding: 0 28rpx;
+}
+
+.filter-chip {
+  flex: 1;
+  height: 64rpx;
+  border-radius: 12rpx;
+  border: 1rpx solid var(--color-line);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 26rpx;
+  background: #fff;
+}
+
+.filter-chip.is-on {
+  border-color: var(--color-brand);
+  background: rgba(30, 122, 74, 0.1);
+  color: var(--color-brand);
+  font-weight: 600;
+}

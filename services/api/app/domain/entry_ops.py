@@ -1,0 +1,594 @@
+"""报名/调剂的 DB 组装与落库。"""
+
+from __future__ import annotations
+
+import time
+import uuid
+from typing import List, Optional, Tuple
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.domain.ranking import compute_user_season_total
+from app.domain.registration import (
+    Applicant,
+    SlotAllocationResult,
+    TourSpec,
+    allocate_slot_entries,
+    compute_candidate_capacities,
+    provisional_draw_for_register,
+)
+from app.models import CalendarSlot, Entry, Match, Tournament, User
+
+
+def tournament_accepts_registration(tour: Tournament, *, today=None) -> tuple[bool, str]:
+    """未开赛 / 进行中可报名；已结束或未知状态不可。"""
+    from datetime import date as _date
+
+    today = today or _date.today()
+    if not tour:
+        return False, "赛事不存在"
+    if tour.end_date and tour.end_date < today:
+        return False, "赛事已结束，不可报名"
+    if tour.start_date and tour.start_date <= today and tour.end_date and today <= tour.end_date:
+        return True, ""
+    if (tour.status or "") in ("open", "upcoming", "live"):
+        # 未开赛允许提前报名
+        if tour.start_date and tour.start_date > today:
+            return True, ""
+        if (tour.status or "") == "open":
+            return True, ""
+    if tour.start_date and tour.start_date > today:
+        return True, ""
+    return False, "该站当前不可报名"
+
+
+def slot_earliest_start(tours: List[Tournament]):
+    dates = [t.start_date for t in tours if t.start_date]
+    return min(dates) if dates else None
+
+
+def slot_can_allocate(tours: List[Tournament], *, today=None) -> tuple[bool, str]:
+    """调剂仅在开赛前执行。"""
+    from datetime import date as _date
+
+    today = today or _date.today()
+    if not tours:
+        return False, "该时段无线路赛事"
+    start = slot_earliest_start(tours)
+    if not start:
+        return False, "赛事缺少开赛日期"
+    if today >= start:
+        return False, f"已开赛（{start.isoformat()}），不可再调剂"
+    return True, ""
+
+
+def register_draw_for_tournament(tour: Tournament, *, today=None) -> tuple[str, str]:
+    """未开赛报名暂记 pending；已开赛再按临时入围规则。"""
+    from datetime import date as _date
+
+    today = today or _date.today()
+    if tour.start_date and tour.start_date > today:
+        return "pending", "early_register_pending_allocate"
+    return "", ""  # caller falls back to provisional
+
+
+
+def tours_in_slot_line(db: Session, slot_id: str, tour_line: str) -> List[Tournament]:
+    return list(
+        db.scalars(
+            select(Tournament)
+            .where(Tournament.slot_id == slot_id, Tournament.tour == tour_line)
+            .order_by(Tournament.start_date.asc(), Tournament.id.asc())
+        )
+    )
+
+
+def _specs(tours: List[Tournament]) -> List[TourSpec]:
+    return [
+        TourSpec(
+            id=t.id,
+            name=t.name,
+            level=t.level or "",
+            capacity=int(t.capacity or 0),
+        )
+        for t in tours
+    ]
+
+
+def _rank_points(db: Session, user_id: int, *, tour: str = "ATP") -> float:
+    try:
+        return float(compute_user_season_total(db, user_id, tour=tour).total)
+    except Exception:
+        return 0.0
+
+
+def _day_index_for(db: Session, tournament_id: str, draw: str = "main") -> int:
+    from app.domain.match_schedule import first_day_index_for_draw
+
+    return first_day_index_for_draw(db, tournament_id, draw=draw)
+
+
+def build_applicants(db: Session, tours: List[Tournament]) -> List[Applicant]:
+    ids = [t.id for t in tours]
+    if not ids:
+        return []
+    tour_line = (tours[0].tour or "ATP").upper()
+    entries = list(
+        db.scalars(
+            select(Entry).where(Entry.tournament_id.in_(ids), Entry.status == "alive")
+        )
+    )
+    # 若已调剂，registered 以 original_tournament_id 为准
+    out: List[Applicant] = []
+    for e in entries:
+        user = db.get(User, e.user_id)
+        origin = getattr(e, "original_tournament_id", None) or e.tournament_id
+        out.append(
+            Applicant(
+                entry_id=e.id,
+                user_id=e.user_id,
+                nickname=user.nickname if user else f"用户{e.user_id}",
+                registered_tournament_id=origin,
+                accept_reassign=bool(getattr(e, "accept_reassign", True)),
+                rank_points=_rank_points(db, e.user_id, tour=tour_line),
+                user_id_tiebreak=e.user_id,
+            )
+        )
+    return out
+
+
+def preview_allocation(
+    db: Session, slot_id: str, tour_line: str
+) -> SlotAllocationResult:
+    tours = tours_in_slot_line(db, slot_id, tour_line.upper())
+    applicants = build_applicants(db, tours)
+    return allocate_slot_entries(
+        slot_id=slot_id,
+        tour_line=tour_line.upper(),
+        tours=_specs(tours),
+        applicants=applicants,
+    )
+
+
+def apply_allocation(
+    db: Session, slot_id: str, tour_line: str, *, dry_run: bool = False, force: bool = False
+) -> dict:
+    tours_list = tours_in_slot_line(db, slot_id, tour_line.upper())
+    if not force:
+        ok, reason = slot_can_allocate(tours_list)
+        if not ok:
+            raise ValueError(reason)
+
+    result = preview_allocation(db, slot_id, tour_line)
+    tours = {t.id: t for t in tours_list}
+
+    applied = []
+    if dry_run:
+        return _result_payload(result, applied=[], dry_run=True)
+
+    # 同步候选容量到赛事表
+    for tid, c in result.capacities.items():
+        t = tours.get(tid)
+        if t:
+            t.candidate_capacity = int(c)
+
+    for plan in result.plans:
+        entry = db.get(Entry, plan.entry_id)
+        if not entry or entry.status != "alive":
+            continue
+        if not getattr(entry, "original_tournament_id", None):
+            entry.original_tournament_id = entry.tournament_id
+
+        old_tid = entry.tournament_id
+        new_tid = plan.to_tournament_id
+        if new_tid != old_tid:
+            # 目标站是否已有该用户 alive
+            clash = db.scalar(
+                select(Entry).where(
+                    Entry.user_id == entry.user_id,
+                    Entry.tournament_id == new_tid,
+                    Entry.status == "alive",
+                    Entry.id != entry.id,
+                )
+            )
+            if clash:
+                # 无法迁站：留在原站资格赛
+                entry.draw = "qual"
+                applied.append(
+                    {
+                        "entryId": entry.id,
+                        "error": "target_occupied",
+                        "draw": "qual",
+                        "tournamentId": old_tid,
+                    }
+                )
+                continue
+            old_t = tours.get(old_tid)
+            new_t = tours.get(new_tid)
+            if old_t and old_t.entry_count > 0:
+                old_t.entry_count -= 1
+            if new_t:
+                new_t.entry_count = int(new_t.entry_count or 0) + 1
+            entry.tournament_id = new_tid
+            entry.day_index = _day_index_for(db, new_tid, entry.draw or "main")
+
+        entry.draw = plan.draw
+        applied.append(
+            {
+                "entryId": entry.id,
+                "userId": entry.user_id,
+                "from": plan.from_tournament_id,
+                "to": entry.tournament_id,
+                "draw": entry.draw,
+                "reason": plan.reason,
+                "rank": plan.rank,
+            }
+        )
+
+    db.commit()
+    return _result_payload(result, applied=applied, dry_run=False)
+
+
+def _result_payload(
+    result: SlotAllocationResult, *, applied: list, dry_run: bool
+) -> dict:
+    return {
+        "dryRun": dry_run,
+        "slotId": result.slot_id,
+        "tour": result.tour,
+        "n": result.n,
+        "m": result.m,
+        "soloAutoMain": result.solo_auto_main,
+        "capacities": result.capacities,
+        "alpha": result.alpha,
+        "notes": result.notes,
+        "plans": [
+            {
+                "entryId": p.entry_id,
+                "userId": p.user_id,
+                "nickname": p.nickname,
+                "fromTournamentId": p.from_tournament_id,
+                "toTournamentId": p.to_tournament_id,
+                "draw": p.draw,
+                "reason": p.reason,
+                "rank": p.rank,
+                "acceptReassign": p.accept_reassign,
+                "rankPoints": p.rank_points,
+            }
+            for p in result.plans
+        ],
+        "applied": applied,
+    }
+
+
+def registration_board(db: Session, slot_id: str, tour_line: str) -> dict:
+    slot = db.get(CalendarSlot, slot_id)
+    tours = tours_in_slot_line(db, slot_id, tour_line.upper())
+    specs = _specs(tours)
+    applicants = build_applicants(db, tours)
+    n = len(applicants)
+    c_map, alpha, m = compute_candidate_capacities(specs, n)
+    preview = allocate_slot_entries(
+        slot_id=slot_id,
+        tour_line=tour_line.upper(),
+        tours=specs,
+        applicants=applicants,
+    )
+    plan_by_entry = {p.entry_id: p for p in preview.plans}
+
+    tour_rows = []
+    for t in tours:
+        alive_n = db.scalar(
+            select(func.count())
+            .select_from(Entry)
+            .where(Entry.tournament_id == t.id, Entry.status == "alive")
+        ) or 0
+        main_n = db.scalar(
+            select(func.count())
+            .select_from(Entry)
+            .where(
+                Entry.tournament_id == t.id,
+                Entry.status == "alive",
+                Entry.draw == "main",
+            )
+        ) or 0
+        qual_n = db.scalar(
+            select(func.count())
+            .select_from(Entry)
+            .where(
+                Entry.tournament_id == t.id,
+                Entry.status == "alive",
+                Entry.draw == "qual",
+            )
+        ) or 0
+        tour_rows.append(
+            {
+                "id": t.id,
+                "name": t.name,
+                "level": t.level,
+                "capacity": t.capacity,
+                "candidateCapacity": c_map.get(t.id, t.candidate_capacity),
+                "alpha": alpha.get(t.id, 0),
+                "alive": int(alive_n),
+                "main": int(main_n),
+                "qual": int(qual_n),
+                "status": t.status,
+            }
+        )
+
+    entry_rows = []
+    for a in sorted(applicants, key=lambda x: (-x.rank_points, x.user_id)):
+        e = db.get(Entry, a.entry_id)
+        plan = plan_by_entry.get(a.entry_id)
+        entry_rows.append(
+            {
+                "entryId": a.entry_id,
+                "userId": a.user_id,
+                "nickname": a.nickname,
+                "registeredTournamentId": a.registered_tournament_id,
+                "currentTournamentId": e.tournament_id if e else a.registered_tournament_id,
+                "draw": e.draw if e else "",
+                "acceptReassign": a.accept_reassign,
+                "rankPoints": a.rank_points,
+                "proposed": {
+                    "toTournamentId": plan.to_tournament_id,
+                    "draw": plan.draw,
+                    "reason": plan.reason,
+                    "rank": plan.rank,
+                }
+                if plan
+                else None,
+            }
+        )
+
+    return {
+        "slot": {
+            "id": slot_id,
+            "label": slot.label if slot else slot_id,
+            "note": slot.note if slot else "",
+        },
+        "tour": tour_line.upper(),
+        "n": n,
+        "m": m,
+        "soloAutoMain": preview.solo_auto_main,
+        "notes": preview.notes,
+        "tournaments": tour_rows,
+        "entries": entry_rows,
+    }
+
+
+def admin_register_user(
+    db: Session,
+    *,
+    user_id: int,
+    tournament_id: str,
+    accept_reassign: bool = True,
+) -> Tuple[Entry, str]:
+    from datetime import date as _date
+
+    today = _date.today()
+    user = db.get(User, user_id)
+    if not user:
+        raise ValueError("用户不存在")
+    tour = db.get(Tournament, tournament_id)
+    if not tour:
+        raise ValueError("赛事不存在")
+    ok, reason = tournament_accepts_registration(tour, today=today)
+    if not ok:
+        raise ValueError(reason)
+
+    existing = db.scalar(
+        select(Entry).where(
+            Entry.user_id == user_id,
+            Entry.tournament_id == tournament_id,
+            Entry.status == "alive",
+        )
+    )
+    if existing:
+        raise ValueError("该用户已报名本站")
+
+    # 同线同时段互斥
+    alive = list(
+        db.scalars(select(Entry).where(Entry.user_id == user_id, Entry.status == "alive"))
+    )
+    for e in alive:
+        other = db.get(Tournament, e.tournament_id)
+        if other and other.slot_id == tour.slot_id and other.tour == tour.tour:
+            raise ValueError(f"本时段 {tour.tour} 线已报名「{other.name}」")
+
+    line = tours_in_slot_line(db, tour.slot_id, tour.tour)
+    specs = _specs(line)
+    early_draw, early_reason = register_draw_for_tournament(tour, today=today)
+    if early_draw:
+        draw, reason = early_draw, early_reason
+    else:
+        target_before = db.scalar(
+            select(func.count())
+            .select_from(Entry)
+            .where(Entry.tournament_id == tournament_id, Entry.status == "alive")
+        ) or 0
+        line_before = 0
+        for t in line:
+            line_before += db.scalar(
+                select(func.count())
+                .select_from(Entry)
+                .where(Entry.tournament_id == t.id, Entry.status == "alive")
+            ) or 0
+
+        draw, reason = provisional_draw_for_register(
+            tours_same_line=specs,
+            target=TourSpec(tour.id, tour.name, tour.level or "", int(tour.capacity or 0)),
+            line_alive_count_after=line_before + 1,
+            target_alive_before=int(target_before),
+        )
+
+    now = int(time.time() * 1000)
+    entry = Entry(
+        id=f"entry-{uuid.uuid4().hex[:12]}",
+        user_id=user_id,
+        tournament_id=tournament_id,
+        draw=draw,
+        status="alive",
+        day_index=_day_index_for(db, tournament_id, "main" if draw == "pending" else draw),
+        revive_used=False,
+        accept_reassign=accept_reassign,
+        original_tournament_id=tournament_id,
+        registered_at_ms=now,
+    )
+    db.add(entry)
+    tour.entry_count = int(tour.entry_count or 0) + 1
+    # 刷新候选容量展示（提前报名仅作预估）
+    line_n = sum(
+        int(
+            db.scalar(
+                select(func.count())
+                .select_from(Entry)
+                .where(Entry.tournament_id == t.id, Entry.status == "alive")
+            )
+            or 0
+        )
+        for t in line
+    ) + 1
+    c_map, _, _ = compute_candidate_capacities(specs, line_n)
+    if tournament_id in c_map:
+        tour.candidate_capacity = c_map[tournament_id]
+    db.commit()
+    db.refresh(entry)
+    if draw == "pending":
+        msg = "报名成功（提前报名 · 开赛前统一调剂正赛/资格赛）"
+    else:
+        msg = f"报名成功（{('正赛' if draw == 'main' else '资格赛')} · {reason}）"
+    return entry, msg
+
+
+def ensure_allocations_due(
+    db: Session, *, today=None, days_before: int = 1
+) -> list[dict]:
+    """临近开赛（默认开赛前 1 天起、开赛日前）对仍有 pending 报名的时段执行调剂。"""
+    from datetime import date as _date, timedelta
+
+    today = today or _date.today()
+    # 找有 pending 报名的赛事所属 slot
+    pending_entries = list(
+        db.scalars(select(Entry).where(Entry.status == "alive", Entry.draw == "pending"))
+    )
+    slot_tours: dict[str, set[str]] = {}
+    for e in pending_entries:
+        t = db.get(Tournament, e.tournament_id)
+        if not t or not t.slot_id:
+            continue
+        slot_tours.setdefault(t.slot_id, set()).add((t.tour or "ATP").upper())
+
+    out = []
+    for slot_id, tours_set in slot_tours.items():
+        tours_all = list(
+            db.scalars(select(Tournament).where(Tournament.slot_id == slot_id))
+        )
+        start = slot_earliest_start(tours_all)
+        if not start:
+            continue
+        # 开赛前窗口：today <= start-1 ... today < start → 即 start-days_before <= today < start
+        if not (start - timedelta(days=days_before) <= today < start):
+            continue
+        ok, reason = slot_can_allocate(tours_all, today=today)
+        if not ok:
+            out.append({"slotId": slot_id, "ok": False, "reason": reason})
+            continue
+        for tour_line in sorted(tours_set):
+            try:
+                payload = apply_allocation(db, slot_id, tour_line, dry_run=False)
+                out.append({"slotId": slot_id, "tour": tour_line, "ok": True, "n": payload.get("n")})
+            except Exception as exc:  # noqa: BLE001
+                out.append({"slotId": slot_id, "tour": tour_line, "ok": False, "reason": str(exc)})
+    return out
+
+
+def materialize_season_events(
+    db: Session,
+    *,
+    season: int = 2026,
+    as_of=None,
+    opened_only: bool = False,
+) -> dict:
+    """把 SeasonEvent 物化为 Tournament（默认含未开赛全年站）。"""
+    from datetime import date as _date
+    import random
+
+    from app.domain.sim_season import (
+        LEVEL_PROFILE,
+        _materialize_event,
+        _norm_level,
+        ensure_sim_users,
+    )
+    from app.domain.united_cup import is_excluded_team_event
+    from app.models import SeasonEvent
+
+    as_of = as_of or _date.today()
+    events = list(
+        db.scalars(
+            select(SeasonEvent)
+            .where(SeasonEvent.season == season)
+            .order_by(SeasonEvent.start_date.asc())
+        )
+    )
+    if opened_only:
+        events = [e for e in events if e.start_date and e.start_date <= as_of]
+    events = [
+        e
+        for e in events
+        if not is_excluded_team_event(
+            e.name,
+            name_zh=e.name_zh or "",
+            city=e.city or "",
+            level=e.level or "",
+            external_id=e.external_id or "",
+        )
+        and (
+            _norm_level(e.level) in LEVEL_PROFILE
+            or "FINAL" in (e.level or "").upper()
+        )
+        and _norm_level(e.level) != "UNITED CUP"
+    ]
+    rng = random.Random(season)
+    pap_cache = {}
+    draw_refs = None
+    try:
+        from app.domain.sync_official_ladders import attach_draw_ids, load_draw_refs
+
+        attach_draw_ids(db, season=season, prefer_live=True)
+        draw_refs = load_draw_refs(season, prefer_live=True)
+    except Exception:
+        draw_refs = None
+
+    n = 0
+    for ev in events:
+        _materialize_event(
+            db, ev, as_of=as_of, rng=rng, pap_cache=pap_cache, draw_refs=draw_refs
+        )
+        n += 1
+        if n % 20 == 0:
+            db.commit()
+    db.commit()
+    ensure_sim_users(db, 400, rng=rng)
+    return {"ok": True, "season": season, "materialized": n, "openedOnly": opened_only, "asOf": as_of.isoformat()}
+    return entry, msg
+
+
+def list_slots(db: Session) -> List[dict]:
+    slots = list(db.scalars(select(CalendarSlot).order_by(CalendarSlot.id.asc())))
+    out = []
+    for s in slots:
+        tours = list(db.scalars(select(Tournament).where(Tournament.slot_id == s.id)))
+        out.append(
+            {
+                "id": s.id,
+                "label": s.label,
+                "note": s.note,
+                "tournaments": [
+                    {"id": t.id, "name": t.name, "tour": t.tour, "level": t.level}
+                    for t in tours
+                ],
+            }
+        )
+    return out

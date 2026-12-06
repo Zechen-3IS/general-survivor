@@ -1,0 +1,21 @@
+# deps / envs
+node_modules/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.DS_Store
+
+# local secrets & databases
+.env
+.env.*
+*.db
+*.sqlite3
+
+# large local assets (serve from API host or sync separately)
+services/api/static/
+
+# build
+apps/web/dist/
+apps/admin/dist/
+apps/miniprogram/node_modules/

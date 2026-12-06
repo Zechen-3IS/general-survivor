@@ -1,0 +1,85 @@
+<view class="page">
+  <view class="identity-bar">
+    <view>
+      <view class="identity-bar__who">{{nickname || '未登录'}}</view>
+      <view class="identity-bar__hint">当前账号</view>
+    </view>
+  </view>
+
+  <view class="hero">
+    <view class="hero__brand">签表幸存者</view>
+    <view class="hero__sub" wx:if="{{weekLabel}}">{{weekLabel}}</view>
+  </view>
+
+  <view class="panel" wx:if="{{loading}}">
+    <view class="panel__title">加载中…</view>
+    <view class="muted">正在拉取本周赛事与你的对局</view>
+  </view>
+
+  <view class="panel" wx:elif="{{errorText}}">
+    <view class="panel__title">暂时无法加载</view>
+    <view class="muted">{{errorText}}</view>
+    <view class="btn-primary" style="margin-top: 16rpx;" bindtap="onRetry">重试</view>
+    <view class="btn-ghost" style="margin-top: 12rpx;" bindtap="goCalendar">打开赛历</view>
+  </view>
+
+  <view class="panel" wx:elif="{{tournaments.length}}">
+    <view class="panel__title">{{weekLabel || '本周赛事'}}</view>
+    <view class="muted" style="margin-bottom: 8rpx;">{{registerHint || '同周 ATP / WTA 各可报名一站'}}</view>
+    <view
+      class="list-row"
+      wx:for="{{tournaments}}"
+      wx:key="id"
+      data-id="{{item.myEntryId}}"
+      data-tournament-id="{{item.id}}"
+      bindtap="onWeekRow"
+    >
+      <view>
+        <view>{{item.tour}} · {{item.name}}</view>
+        <view class="muted">{{item.myStatusText || '未报名'}} · {{item.startDate}} ~ {{item.endDate}}</view>
+      </view>
+      <text class="muted">{{item.myEntryId ? '选人 ›' : '详情 ›'}}</text>
+    </view>
+    <view class="btn-primary" style="margin-top: 16rpx;" bindtap="goPick">打开选人 / 赛况</view>
+  </view>
+
+  <view class="panel" wx:elif="{{recentEntries.length}}">
+    <view class="panel__title">我的本季对局</view>
+    <view class="muted" style="margin-bottom: 12rpx;">当前没有进行中的巡回赛周，可查看历史选人</view>
+    <view
+      class="list-row"
+      wx:for="{{recentEntries}}"
+      wx:key="id"
+      data-id="{{item.id}}"
+      data-tournament-id="{{item.tournamentId}}"
+      bindtap="goMyPicks"
+    >
+      <view>
+        <view>{{item.tournamentName}}</view>
+        <view class="muted">{{item.tour || ''}} · {{item.status}} · {{item.tournamentPoints || 0}} 分 · 奖 {{item.tournamentPrize || 0}}</view>
+      </view>
+      <text class="muted">选人 ›</text>
+    </view>
+    <view class="btn-primary" style="margin-top: 16rpx;" bindtap="goPick">打开我的选人</view>
+  </view>
+
+  <view class="panel" wx:elif="{{!loading && !tournaments.length && !recentEntries.length}}">
+    <view class="panel__title">暂无对局</view>
+    <view class="muted">可到赛历浏览本季赛事。</view>
+    <view class="btn-primary" style="margin-top: 16rpx;" bindtap="goCalendar">打开赛历</view>
+  </view>
+
+  <view class="panel">
+    <view class="panel__title">快捷入口</view>
+    <view class="list-row" bindtap="goCalendar">
+      <text>赛季赛历</text>
+      <text class="muted">已开设巡回赛 ›</text>
+    </view>
+    <view class="list-row" bindtap="goRules">
+      <text>游戏规则</text>
+      <text class="muted">可读摘要 ›</text>
+    </view>
+  </view>
+
+  <view class="muted" style="text-align: center; margin-top: 12rpx;">版本 {{version}} · 数据源 {{source}}</view>
+</view>

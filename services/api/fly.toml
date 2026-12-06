@@ -1,0 +1,32 @@
+# Deploy from services/api:
+#   cd services/api && fly deploy
+# Create volume once:
+#   fly volumes create survivor_data --size 1 -a general-survivor-api
+
+app = "general-survivor-api"
+primary_region = "nrt"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  DATABASE_URL = "sqlite:////data/survivor.db"
+  # Override in `fly secrets` / `fly.toml` with your GitHub Pages origin:
+  # CORS_ORIGINS = "https://YOUR_USER.github.io"
+
+[http_service]
+  internal_port = 8001
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+  processes = ["app"]
+
+[[vm]]
+  memory = "512mb"
+  cpu_kind = "shared"
+  cpus = 1
+
+[mounts]
+  source = "survivor_data"
+  destination = "/data"

@@ -1,0 +1,558 @@
+{
+  "ok": true,
+  "season": 2025,
+  "asOf": "2025-12-31",
+  "openedOnly": true,
+  "cleared": {
+    "removedTournaments": 0,
+    "removedEntries": 0,
+    "removedSlots": 0,
+    "removedUsers": 400
+  },
+  "eventsUsed": 114,
+  "tournamentsMaterialized": 114,
+  "usersCreatedOrEnsured": 400,
+  "users": 400,
+  "seed": 2026,
+  "allocate": {
+    "slotsAllocated": 68,
+    "entries": 8556,
+    "reassignedCount": 1632,
+    "qualCount": 1415,
+    "slotDetails": [
+      {
+        "slotId": "slot-sim-2025-w01",
+        "tour": "ATP",
+        "primary": "布里斯班",
+        "applicants": 109,
+        "reassignedN": 32,
+        "qualifyingN": 45
+      },
+      {
+        "slotId": "slot-sim-2025-w01",
+        "tour": "WTA",
+        "primary": "奥克兰",
+        "applicants": 108,
+        "reassignedN": 0,
+        "qualifyingN": 76
+      },
+      {
+        "slotId": "slot-sim-2025-w02",
+        "tour": "ATP",
+        "primary": "奥克兰",
+        "applicants": 102,
+        "reassignedN": 32,
+        "qualifyingN": 38
+      },
+      {
+        "slotId": "slot-sim-2025-w02",
+        "tour": "WTA",
+        "primary": "阿德莱德",
+        "applicants": 110,
+        "reassignedN": 32,
+        "qualifyingN": 30
+      },
+      {
+        "slotId": "slot-sim-2025-w03",
+        "tour": "ATP",
+        "primary": "澳网",
+        "applicants": 176,
+        "reassignedN": 0,
+        "qualifyingN": 0
+      },
+      {
+        "slotId": "slot-sim-2025-w03",
+        "tour": "WTA",
+        "primary": "澳网",
+        "applicants": 176,
+        "reassignedN": 0,
+        "qualifyingN": 0
+      },
+      {
+        "slotId": "slot-sim-2025-w05",
+        "tour": "ATP",
+        "primary": "蒙彼利埃",
+        "applicants": 113,
+        "reassignedN": 0,
+        "qualifyingN": 81
+      },
+      {
+        "slotId": "slot-sim-2025-w05",
+        "tour": "WTA",
+        "primary": "林茨",
+        "applicants": 105,
+        "reassignedN": 32,
+        "qualifyingN": 25
+      },
+      {
+        "slotId": "slot-sim-2025-w06",
+        "tour": "ATP",
+        "primary": "达拉斯",
+        "applicants": 112,
+        "reassignedN": 48,
+        "qualifyingN": 16
+      },
+      {
+        "slotId": "slot-sim-2025-w06",
+        "tour": "WTA",
+        "primary": "多哈",
+        "applicants": 176,
+        "reassignedN": 80,
+        "qualifyingN": 0
+      },
+      {
+        "slotId": "slot-sim-2025-w07",
+        "tour": "ATP",
+        "primary": "布宜诺斯艾利斯",
+        "applicants": 109,
+        "reassignedN": 64,
+        "qualifyingN": 13
+      },
+      {
+        "slotId": "slot-sim-2025-w07",
+        "tour": "WTA",
+        "primary": "迪拜",
+        "applicants": 133,
+        "reassignedN": 0,
+        "qualifyingN": 0
+      },
+      {
+        "slotId": "slot-sim-2025-w08",
+        "tour": "ATP",
+        "primary": "多哈",
+        "applicants": 98,
+        "reassignedN": 48,
+        "qualifyingN": 2
+      },
+      {
+        "slotId": "slot-sim-2025-w09",
+        "tour": "ATP",
+        "primary": "迪拜",
+        "applicants": 128,
+        "reassignedN": 80,
+        "qualifyingN": 0
+      },
+      {
+        "slotId": "slot-sim-2025-w09",
+        "tour": "WTA",
+        "primary": "梅里达",
+        "applicants": 117,
+        "reassignedN": 32,
+        "qualifyingN": 37
+      },
+      {
+        "slotId": "slot-sim-2025-w10",
+        "tour": "ATP",
+        "primary": "印第安维尔斯",
+        "applicants": 133,
+        "reassignedN": 0,
+        "qualifyingN": 0
+      },
+      {
+        "slotId": "slot-sim-2025-w10",
+        "tour": "WTA",
+        "primary": "印第安维尔斯",
+        "applicants": 133,
+        "reassignedN": 0,
+        "qualifyingN": 0
+      },
+      {
+        "slotId": "slot-sim-2025-w12",
+        "tour": "ATP",
+        "primary": "迈阿密",
+        "applicants": 133,
+        "reassignedN": 0,
+        "qualifyingN": 0
+      },
+      {
+        "slotId": "slot-sim-2025-w12",
+        "tour": "WTA",
+        "primary": "迈阿密",
+        "applicants": 133,
+        "reassignedN": 0,
+        "qualifyingN": 0
+      },
+      {
+        "slotId": "slot-sim-2025-w14",
+        "tour": "ATP",
+        "primary": "休斯顿",
+        "applicants": 107,
+        "reassignedN": 64,
+        "qualifyingN": 11
+      },
+      {
+        "slotId": "slot-sim-2025-w14",
+        "tour": "WTA",
+        "primary": "查尔斯顿",
+        "applicants": 127,
+        "reassignedN": 32,
+        "qualifyingN": 47
+      },
+      {
+        "slotId": "slot-sim-2025-w15",
+        "tour": "ATP",
+        "primary": "蒙特卡洛",
+        "applicants": 133,
+        "reassignedN": 0,
+        "qualifyingN": 0
+      },
+      {
+        "slotId": "slot-sim-2025-w16",
+        "tour": "ATP",
+        "primary": "巴塞罗那",
+        "applicants": 108,
+        "reassignedN": 48,
+        "qualifyingN": 12
+      },
+      {
+        "slotId": "slot-sim-2025-w16",
+        "tour": "WTA",
+        "primary": "斯图加特",
+        "applicants": 104,
+        "reassignedN": 32,
+        "qualifyingN": 24
+      },
+      {
+        "slotId": "slot-sim-2025-w17",
+        "tour": "ATP",
+        "primary": "马德里",
+        "applicants": 133,
+        "reassignedN": 0,
+        "qualifyingN": 0
+      },
+      {
+        "slotId": "slot-sim-2025-w17",
+        "tour": "WTA",
+        "primary": "马德里",
+        "applicants": 133,
+        "reassignedN": 0,
+        "qualifyingN": 0
+      },
+      {
+        "slotId": "slot-sim-2025-w19",
+        "tour": "ATP",
+        "primary": "罗马",
+        "applicants": 133,
+        "reassignedN": 0,
+        "qualifyingN": 0
+      },
+      {
+        "slotId": "slot-sim-2025-w19",
+        "tour": "WTA",
+        "primary": "罗马",
+        "applicants": 133,
+        "reassignedN": 0,
+        "qualifyingN": 0
+      },
+      {
+        "slotId": "slot-sim-2025-w20",
+        "tour": "WTA",
+        "primary": "斯特拉斯堡",
+        "applicants": 109,
+        "reassignedN": 0,
+        "qualifyingN": 61
+      },
+      {
+        "slotId": "slot-sim-2025-w21",
+        "tour": "ATP",
+        "primary": "汉堡",
+        "applicants": 103,
+        "reassignedN": 32,
+        "qualifyingN": 23
+      },
+      {
+        "slotId": "slot-sim-2025-w21",
+        "tour": "WTA",
+        "primary": "拉巴特",
+        "applicants": 120,
+        "reassignedN": 0,
+        "qualifyingN": 88
+      },
+      {
+        "slotId": "slot-sim-2025-w22",
+        "tour": "ATP",
+        "primary": "法网",
+        "applicants": 176,
+        "reassignedN": 0,
+        "qualifyingN": 0
+      },
+      {
+        "slotId": "slot-sim-2025-w22",
+        "tour": "WTA",
+        "primary": "法网",
+        "applicants": 176,
+        "reassignedN": 0,
+        "qualifyingN": 0
+      },
+      {
+        "slotId": "slot-sim-2025-w24",
+        "tour": "ATP",
+        "primary": "斯图加特",
+        "applicants": 106,
+        "reassignedN": 32,
+        "qualifyingN": 42
+      },
+      {
+        "slotId": "slot-sim-2025-w24",
+        "tour": "WTA",
+        "primary": "伦敦",
+        "applicants": 113,
+        "reassignedN": 32,
+        "qualifyingN": 33
+      },
+      {
+        "slotId": "slot-sim-2025-w25",
+        "tour": "ATP",
+        "primary": "伦敦",
+        "applicants": 105,
+        "reassignedN": 48,
+        "qualifyingN": 9
+      },
+      {
+        "slotId": "slot-sim-2025-w25",
+        "tour": "WTA",
+        "primary": "巴特洪堡",
+        "applicants": 132,
+        "reassignedN": 80,
+        "qualifyingN": 4
+      },
+      {
+        "slotId": "slot-sim-2025-w26",
+        "tour": "ATP",
+        "primary": "伊斯特本",
+        "applicants": 107,
+        "reassignedN": 32,
+        "qualifyingN": 43
+      },
+      {
+        "slotId": "slot-sim-2025-w26",
+        "tour": "WTA",
+        "primary": "伊斯特本",
+        "applicants": 113,
+        "reassignedN": 0,
+        "qualifyingN": 81
+      },
+      {
+        "slotId": "slot-sim-2025-w27",
+        "tour": "ATP",
+        "primary": "温网",
+        "applicants": 176,
+        "reassignedN": 0,
+        "qualifyingN": 0
+      }
+    ]
+  },
+  "replay": {
+    "replayedTournaments": 113,
+    "picks": 30572,
+    "results": 31496,
+    "replayErrors": [
+      {
+        "tournamentId": "sim-2025-atp-29210-2025",
+        "name": "旧金山",
+        "error": "丘网签表未返回单打对阵（29210/2025/ATP）"
+      }
+    ],
+    "attempted": 114
+  },
+  "entries": 8556,
+  "slotsAllocated": 68,
+  "reassignedCount": 1632,
+  "qualCount": 1415,
+  "replayedTournaments": 113,
+  "picks": 30572,
+  "dayResults": 31496,
+  "replayErrors": [
+    {
+      "tournamentId": "sim-2025-atp-29210-2025",
+      "name": "旧金山",
+      "error": "丘网签表未返回单打对阵（29210/2025/ATP）"
+    }
+  ],
+  "leaderboard": {
+    "ATP": [
+      {
+        "userId": 272,
+        "nickname": "底线271",
+        "points": 3894.0,
+        "countedCount": 19,
+        "droppedCount": 1,
+        "tour": "ATP",
+        "rank": 1
+      },
+      {
+        "userId": 170,
+        "nickname": "反手169",
+        "points": 3415.0,
+        "countedCount": 18,
+        "droppedCount": 3,
+        "tour": "ATP",
+        "rank": 2
+      },
+      {
+        "userId": 144,
+        "nickname": "签表143",
+        "points": 3342.0,
+        "countedCount": 19,
+        "droppedCount": 3,
+        "tour": "ATP",
+        "rank": 3
+      },
+      {
+        "userId": 148,
+        "nickname": "草场147",
+        "points": 3219.0,
+        "countedCount": 19,
+        "droppedCount": 2,
+        "tour": "ATP",
+        "rank": 4
+      },
+      {
+        "userId": 122,
+        "nickname": "旧纳121",
+        "points": 3184.0,
+        "countedCount": 18,
+        "droppedCount": 3,
+        "tour": "ATP",
+        "rank": 5
+      },
+      {
+        "userId": 222,
+        "nickname": "旧纳221",
+        "points": 3039.0,
+        "countedCount": 18,
+        "droppedCount": 2,
+        "tour": "ATP",
+        "rank": 6
+      },
+      {
+        "userId": 364,
+        "nickname": "签表363",
+        "points": 2923.0,
+        "countedCount": 19,
+        "droppedCount": 0,
+        "tour": "ATP",
+        "rank": 7
+      },
+      {
+        "userId": 314,
+        "nickname": "破发313",
+        "points": 2885.0,
+        "countedCount": 18,
+        "droppedCount": 0,
+        "tour": "ATP",
+        "rank": 8
+      },
+      {
+        "userId": 166,
+        "nickname": "硬地165",
+        "points": 2802.0,
+        "countedCount": 18,
+        "droppedCount": 5,
+        "tour": "ATP",
+        "rank": 9
+      },
+      {
+        "userId": 136,
+        "nickname": "双误135",
+        "points": 2787.0,
+        "countedCount": 18,
+        "droppedCount": 5,
+        "tour": "ATP",
+        "rank": 10
+      }
+    ],
+    "WTA": [
+      {
+        "userId": 157,
+        "nickname": "穿越156",
+        "points": 3881.0,
+        "countedCount": 18,
+        "droppedCount": 6,
+        "tour": "WTA",
+        "rank": 1
+      },
+      {
+        "userId": 43,
+        "nickname": "丘友42",
+        "points": 3810.0,
+        "countedCount": 15,
+        "droppedCount": 0,
+        "tour": "WTA",
+        "rank": 2
+      },
+      {
+        "userId": 145,
+        "nickname": "幸存144",
+        "points": 3794.0,
+        "countedCount": 18,
+        "droppedCount": 3,
+        "tour": "WTA",
+        "rank": 3
+      },
+      {
+        "userId": 291,
+        "nickname": "上网290",
+        "points": 3545.0,
+        "countedCount": 18,
+        "droppedCount": 3,
+        "tour": "WTA",
+        "rank": 4
+      },
+      {
+        "userId": 109,
+        "nickname": "发球108",
+        "points": 3478.0,
+        "countedCount": 18,
+        "droppedCount": 5,
+        "tour": "WTA",
+        "rank": 5
+      },
+      {
+        "userId": 107,
+        "nickname": "红土106",
+        "points": 3429.0,
+        "countedCount": 18,
+        "droppedCount": 4,
+        "tour": "WTA",
+        "rank": 6
+      },
+      {
+        "userId": 237,
+        "nickname": "穿越236",
+        "points": 3380.0,
+        "countedCount": 18,
+        "droppedCount": 3,
+        "tour": "WTA",
+        "rank": 7
+      },
+      {
+        "userId": 55,
+        "nickname": "Ace54",
+        "points": 3326.0,
+        "countedCount": 14,
+        "droppedCount": 0,
+        "tour": "WTA",
+        "rank": 8
+      },
+      {
+        "userId": 279,
+        "nickname": "高压278",
+        "points": 3298.0,
+        "countedCount": 18,
+        "droppedCount": 2,
+        "tour": "WTA",
+        "rank": 9
+      },
+      {
+        "userId": 58,
+        "nickname": "削球57",
+        "points": 3100.0,
+        "countedCount": 16,
+        "droppedCount": 0,
+        "tour": "WTA",
+        "rank": 10
+      }
+    ]
+  }
+}

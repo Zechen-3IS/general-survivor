@@ -1,0 +1,199 @@
+from datetime import date
+from typing import Optional
+
+from sqlalchemy import Boolean, Date, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.core.db import Base
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    openid: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    nickname: Mapped[str] = mapped_column(String(64), default="访客")
+    avatar_url: Mapped[str] = mapped_column(String(255), default="")
+    wallet: Mapped[float] = mapped_column(Float, default=0)
+    role: Mapped[str] = mapped_column(String(16), default="player")  # player | admin
+    # 网页注册用户；微信/模拟账号可为空
+    password_hash: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+
+
+class CalendarSlot(Base):
+    __tablename__ = "calendar_slots"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    label: Mapped[str] = mapped_column(String(128))
+    note: Mapped[str] = mapped_column(String(255), default="")
+    register_hint: Mapped[str] = mapped_column(String(255), default="")
+
+    tournaments: Mapped[list["Tournament"]] = relationship(back_populates="slot")
+
+
+class Tournament(Base):
+    __tablename__ = "tournaments"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    slot_id: Mapped[str] = mapped_column(ForeignKey("calendar_slots.id"))
+    name: Mapped[str] = mapped_column(String(128))
+    tour: Mapped[str] = mapped_column(String(16))
+    level: Mapped[str] = mapped_column(String(16))
+    city: Mapped[str] = mapped_column(String(64), default="")
+    surface: Mapped[str] = mapped_column(String(32), default="")
+    capacity: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(32), default="open")
+    status_label: Mapped[str] = mapped_column(String(32), default="报名中")
+    start_date: Mapped[date] = mapped_column(Date)
+    end_date: Mapped[date] = mapped_column(Date)
+    days: Mapped[int] = mapped_column(Integer)
+    bye_n: Mapped[int] = mapped_column(Integer, default=0)
+    entry_count: Mapped[int] = mapped_column(Integer, default=0)
+    candidate_capacity: Mapped[int] = mapped_column(Integer)
+    blurb: Mapped[str] = mapped_column(Text, default="")
+    score_ladder_json: Mapped[str] = mapped_column(Text, default="[]")
+    prize_ladder_json: Mapped[str] = mapped_column(Text, default="[]")
+
+    slot: Mapped[CalendarSlot] = relationship(back_populates="tournaments")
+    day_rows: Mapped[list["TournamentDay"]] = relationship(back_populates="tournament")
+
+
+class TournamentDay(Base):
+    __tablename__ = "tournament_days"
+    __table_args__ = (UniqueConstraint("tournament_id", "t", name="uq_tour_day"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tournament_id: Mapped[str] = mapped_column(ForeignKey("tournaments.id"))
+    t: Mapped[int] = mapped_column(Integer)
+    local_date: Mapped[date] = mapped_column(Date)
+    round_label: Mapped[str] = mapped_column(String(16))
+    s_points: Mapped[float] = mapped_column(Float)
+    p_prize: Mapped[float] = mapped_column(Float)
+    note: Mapped[str] = mapped_column(String(255), default="")
+
+    tournament: Mapped[Tournament] = relationship(back_populates="day_rows")
+
+
+class Entry(Base):
+    __tablename__ = "entries"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    tournament_id: Mapped[str] = mapped_column(ForeignKey("tournaments.id"))
+    draw: Mapped[str] = mapped_column(String(16), default="main")
+    status: Mapped[str] = mapped_column(String(16), default="alive")
+    day_index: Mapped[int] = mapped_column(Integer, default=1)
+    revive_used: Mapped[bool] = mapped_column(Boolean, default=False)
+    accept_reassign: Mapped[bool] = mapped_column(Boolean, default=True)
+    tournament_points: Mapped[float] = mapped_column(Float, default=0)
+    tournament_prize: Mapped[float] = mapped_column(Float, default=0)
+    revive_eta: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    revive_out_day: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    prize_eligible: Mapped[bool] = mapped_column(Boolean, default=True)
+    original_tournament_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    registered_at_ms: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class ConsumedPlayer(Base):
+    __tablename__ = "consumed_players"
+    __table_args__ = (UniqueConstraint("entry_id", "player_id", name="uq_entry_player"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    entry_id: Mapped[str] = mapped_column(ForeignKey("entries.id"))
+    player_id: Mapped[str] = mapped_column(String(64))
+    player_name: Mapped[str] = mapped_column(String(64))
+    note: Mapped[str] = mapped_column(String(255), default="")
+
+
+class Match(Base):
+    __tablename__ = "matches"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tournament_id: Mapped[str] = mapped_column(ForeignKey("tournaments.id"))
+    day_index: Mapped[int] = mapped_column(Integer)
+    court: Mapped[str] = mapped_column(String(64), default="")
+    status: Mapped[str] = mapped_column(String(32), default="scheduled")
+    start_hint: Mapped[str] = mapped_column(String(64), default="未开赛")
+    player_a_id: Mapped[str] = mapped_column(String(64))
+    player_a_name: Mapped[str] = mapped_column(String(64))
+    player_a_rank: Mapped[int] = mapped_column(Integer, default=0)
+    player_b_id: Mapped[str] = mapped_column(String(64))
+    player_b_name: Mapped[str] = mapped_column(String(64))
+    player_b_rank: Mapped[int] = mapped_column(Integer, default=0)
+    winner_player_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    score_text: Mapped[str] = mapped_column(String(64), default="")
+    source: Mapped[str] = mapped_column(String(32), default="seed")
+    last_synced_at_ms: Mapped[int] = mapped_column(Integer, default=0)
+    admin_override: Mapped[bool] = mapped_column(Boolean, default=False)
+    start_at_ms: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class DailyPick(Base):
+    __tablename__ = "daily_picks"
+    __table_args__ = (UniqueConstraint("entry_id", "day_index", name="uq_entry_day_pick"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    entry_id: Mapped[str] = mapped_column(ForeignKey("entries.id"))
+    day_index: Mapped[int] = mapped_column(Integer)
+    main_match_id: Mapped[str] = mapped_column(String(64))
+    main_player_id: Mapped[str] = mapped_column(String(64))
+    alt_match_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    alt_player_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    use_alt_on_opponent_change: Mapped[bool] = mapped_column(Boolean, default=False)
+    locked: Mapped[bool] = mapped_column(Boolean, default=False)
+    submitted_at_ms: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class DayResult(Base):
+    __tablename__ = "day_results"
+    __table_args__ = (UniqueConstraint("entry_id", "day_index", name="uq_entry_day_result"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    entry_id: Mapped[str] = mapped_column(ForeignKey("entries.id"))
+    day_index: Mapped[int] = mapped_column(Integer)
+    outcome: Mapped[str] = mapped_column(String(32))  # survived | eliminated | revived
+    effective_match_id: Mapped[str] = mapped_column(String(64), default="")
+    effective_player_id: Mapped[str] = mapped_column(String(64), default="")
+    effective_player_name: Mapped[str] = mapped_column(String(64), default="")
+    points: Mapped[float] = mapped_column(Float, default=0)
+    message: Mapped[str] = mapped_column(String(255), default="")
+    settled_at_ms: Mapped[int] = mapped_column(Integer, default=0)
+    source: Mapped[str] = mapped_column(String(32), default="")
+
+
+class SeasonEvent(Base):
+    """爬虫写入的赛季巡回赛日历（与局内 Tournament 种子表分离）。"""
+
+    __tablename__ = "season_events"
+    __table_args__ = (UniqueConstraint("external_id", "season", name="uq_season_external"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    external_id: Mapped[str] = mapped_column(String(128), index=True)
+    tour: Mapped[str] = mapped_column(String(8), index=True)
+    season: Mapped[int] = mapped_column(Integer, index=True)
+    name: Mapped[str] = mapped_column(String(255))
+    name_zh: Mapped[str] = mapped_column(String(64), default="")
+    level: Mapped[str] = mapped_column(String(32), default="")
+    city: Mapped[str] = mapped_column(String(64), default="")
+    country: Mapped[str] = mapped_column(String(64), default="")
+    surface: Mapped[str] = mapped_column(String(32), default="")
+    start_date: Mapped[date] = mapped_column(Date)
+    end_date: Mapped[date] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(32), default="")
+    source: Mapped[str] = mapped_column(String(32), default="")
+    singles_draw: Mapped[int] = mapped_column(Integer, default=0)
+    raw_json: Mapped[str] = mapped_column(Text, default="{}")
+
+
+class ReviveCard(Base):
+    __tablename__ = "revive_cards"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    level: Mapped[int] = mapped_column(Integer, default=1000)  # 赛事级别上限
+    max_round: Mapped[str] = mapped_column(String(16), default="QF")
+    eta: Mapped[float] = mapped_column(Float, default=0.8)
+    label: Mapped[str] = mapped_column(String(64), default="")
+    status: Mapped[str] = mapped_column(String(16), default="available")  # available | used
+    used_entry_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    used_at_ms: Mapped[int] = mapped_column(Integer, default=0)

@@ -1,0 +1,64 @@
+<view class="page">
+  <view class="panel error-panel" wx:if="{{errorText}}">
+    <view class="panel__title">提示</view>
+    <view class="muted">{{errorText}}</view>
+    <view class="btn-primary" style="margin-top: 16rpx;" bindtap="onRetry">重试</view>
+  </view>
+
+  <view class="panel">
+    <view class="panel__title">{{seasonTitle}}</view>
+    <view class="muted">{{seasonHint}}</view>
+    <view class="filter-row filter-row--season">
+      <view
+        class="filter-chip {{season === item ? 'is-on' : ''}}"
+        wx:for="{{seasonYears}}"
+        wx:key="*this"
+        data-season="{{item}}"
+        bindtap="onSeason"
+      >{{item}}</view>
+    </view>
+    <view class="filter-row">
+      <view class="filter-chip {{tourFilter === 'ATP' ? 'is-on' : ''}}" data-tour="ATP" bindtap="onFilter">ATP</view>
+      <view class="filter-chip {{tourFilter === 'WTA' ? 'is-on' : ''}}" data-tour="WTA" bindtap="onFilter">WTA</view>
+    </view>
+    <view class="tag tag--mock" style="margin-top: 12rpx;" wx:if="{{isMock}}">Mock / 回退</view>
+  </view>
+
+  <block wx:for="{{weekGroups}}" wx:key="weekKey">
+    <view class="week-block">
+      <view class="week-head">
+        <view class="week-head__title">{{item.weekLabel}}</view>
+        <view class="week-head__meta">{{item.weekRange}} · {{item.countText}}</view>
+      </view>
+      <view class="week-body">
+        <view
+          class="event-row {{index < item.events.length - 1 ? 'event-row--line' : ''}} {{ev.playableId ? 'event-row--tap' : ''}}"
+          wx:for="{{item.events}}"
+          wx:for-item="ev"
+          wx:key="externalId"
+          data-playable="{{ev.playableId}}"
+          data-finished="{{ev.finished}}"
+          data-hasboard="{{ev.hasBoard}}"
+          data-myentryid="{{ev.myEntryId}}"
+          data-registered="{{ev.registered}}"
+          bindtap="onTapEvent"
+        >
+          <view class="event-main">
+            <view class="event-name">{{ev.nameZh || ev.name}}</view>
+            <view class="muted" wx:if="{{ev.nameZh && ev.nameZh != ev.name}}">{{ev.name}}</view>
+            <view class="muted">{{ev.metaText}}</view>
+            <view class="muted">{{ev.dateText}}</view>
+            <view class="enter" wx:if="{{!ev.finished && ev.registered}}">进入选人 ›</view>
+            <view class="enter" wx:elif="{{!ev.finished && ev.playableId}}">报名 / 详情 ›</view>
+            <view class="enter" wx:elif="{{ev.finished && ev.hasBoard && ev.registered}}">查看我的选人轨迹 ›</view>
+            <view class="enter" wx:elif="{{ev.finished && ev.hasBoard}}">未参赛 ›</view>
+            <view class="muted" wx:elif="{{ev.finished && !ev.hasBoard}}">已完赛（暂无局内站数据）</view>
+          </view>
+          <text class="tag">{{ev.level}}</text>
+        </view>
+      </view>
+    </view>
+  </block>
+
+  <view class="muted" style="text-align: center; margin: 12rpx 0;" wx:if="{{!weekGroups.length && !errorText}}">{{emptyHint || '暂无赛季赛事'}}</view>
+</view>
