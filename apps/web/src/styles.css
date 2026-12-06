@@ -449,6 +449,28 @@ button {
   font-size: 0.92rem;
 }
 
+.rules-doc .rules-section + .rules-section {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.rules-doc h3 {
+  margin: 0 0 8px;
+  font-size: 1.05rem;
+  color: var(--ink);
+}
+
+.rules-doc ul {
+  margin: 0;
+  padding-left: 1.15em;
+}
+
+.rules-doc li {
+  margin: 0.4em 0;
+  color: var(--ink-soft);
+}
+
 .revive-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
