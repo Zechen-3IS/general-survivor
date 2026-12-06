@@ -38,6 +38,33 @@ function toast(msg) {
   toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
 }
 
+function drawLabelZh(draw) {
+  const d = String(draw || '').toLowerCase();
+  if (d === 'qual') return '资格赛';
+  if (d === 'main') return '正赛';
+  if (d === 'pending') return '待分签';
+  return '';
+}
+
+function entryStatusZh(status) {
+  const s = String(status || '').toLowerCase();
+  if (s === 'alive') return '在局';
+  if (s === 'eliminated') return '已出局';
+  if (s === 'withdrawn' || s === 'withdraw') return '已退赛';
+  return '';
+}
+
+/** 玩家可见的报名摘要，例如「已报名 · 待分签」 */
+function entrySummaryZh(entry) {
+  if (!entry) return '';
+  const draw = drawLabelZh(entry.draw);
+  const st = String(entry.status || '').toLowerCase();
+  if (st === 'eliminated') return draw ? `已出局 · ${draw}` : '已出局';
+  if (st === 'withdrawn' || st === 'withdraw') return '已退赛';
+  if (draw) return `已报名 · ${draw}`;
+  return '已报名';
+}
+
 function requireAuth(path) {
   if (getToken()) return true;
   go(`/login?next=${encodeURIComponent(path)}`);
@@ -314,7 +341,7 @@ function formatBoardRow(row) {
   });
   const pickTrail = timeline.filter((c) => c.outcome || c.hasPick);
   let summary = '';
-  const drawTag = row.draw === 'qual' ? '资格赛' : '正赛';
+  const drawTag = drawLabelZh(row.draw);
   if (row.status === 'eliminated') {
     const out = pickTrail.find((c) => c.outcome === 'eliminated');
     summary = out ? `${out.dayLabel} 出局` : '已出局';
@@ -322,7 +349,7 @@ function formatBoardRow(row) {
     const last = pickTrail[pickTrail.length - 1];
     summary = last ? `坚持到 ${last.dayLabel}` : '仍在赛';
   } else {
-    summary = row.status || '';
+    summary = entryStatusZh(row.status);
   }
   return {
     ...row,
@@ -428,7 +455,7 @@ async function renderTournament(params) {
         }
         ${
           entry
-            ? `<p>已报名 · ${esc(entry.draw || '')} · ${esc(entry.status || '')}</p>
+            ? `<p>${esc(entrySummaryZh(entry))}</p>
                <div class="row" style="margin-top:12px">
                  <a class="btn ghost" href="#/my-picks?tournamentId=${encodeURIComponent(id)}&entryId=${encodeURIComponent(entry.id || '')}">我的选人记录</a>
                  <button class="btn danger" id="withdraw">退赛</button>
@@ -494,13 +521,15 @@ async function renderMyPicks(params) {
     const data = res.data || {};
     const days = data.timeline || data.days || data.history || [];
     const tourName = data.tournament?.name || data.tournamentName || '我的选人';
-    const entryStatus = data.entry?.status || data.entryStatus || '';
+    const entryLead =
+      entrySummaryZh(data.entry || { status: data.entryStatus, draw: data.entry?.draw }) ||
+      '选人记录';
     app.innerHTML = shell(
       `
       <div class="page-head">
         <div>
           <h1>${esc(tourName)}</h1>
-          <p class="lead">${esc(entryStatus) || '选人记录'}</p>
+          <p class="lead">${esc(entryLead)}</p>
         </div>
       </div>
       <div class="panel">
@@ -1073,7 +1102,7 @@ async function renderMine() {
                 (e) => `
             <a class="card" href="#/tournament?id=${encodeURIComponent(e.tournamentId)}">
               <div class="title">${esc(e.tournamentName || e.name || e.tournamentId)}</div>
-              <div class="meta">${esc(e.status)} · ${esc(e.draw || '')}</div>
+              <div class="meta">${esc(entrySummaryZh(e))}</div>
             </a>`,
               )
               .join('') || '<p class="empty">暂无</p>'
