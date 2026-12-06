@@ -51,6 +51,20 @@ export function accentOf(level, maxRound) {
   }[tier];
 }
 
+/** 把后端给的 /assets/... 接到当前站点 BASE（Pages 子路径也能显示）。 */
+export function resolveCardImage(card) {
+  const level = card?.level;
+  const maxRound = card?.maxRound || card?.max_round || 'QF';
+  const computed = imageOf(level, maxRound);
+  const raw = String(card?.imageUrl || card?.icon || '').trim();
+  if (!raw) return computed;
+  if (/^https?:\/\//i.test(raw)) return raw;
+  // /assets/revive-cards/... → ${BASE}assets/revive-cards/...
+  const path = raw.replace(/^\//, '');
+  if (path.startsWith('assets/revive-cards/')) return `${BASE}${path}`;
+  return computed;
+}
+
 export function enrichCard(card) {
   if (!card) return card;
   const level = card.level;
@@ -59,7 +73,7 @@ export function enrichCard(card) {
     ...card,
     eta: 0.8,
     tier: card.tier || cardKind(level, maxRound),
-    imageUrl: card.imageUrl || imageOf(level, maxRound),
+    imageUrl: resolveCardImage(card),
     title: card.title || titleOf(level, maxRound),
     accent: card.accent || accentOf(level, maxRound),
   };
@@ -67,4 +81,16 @@ export function enrichCard(card) {
 
 export function enrichCards(list) {
   return (list || []).map(enrichCard);
+}
+
+/** 五种复活卡图例（商店 / 物品页展示用） */
+export function cardLegendItems() {
+  const specs = [
+    { level: 2000, maxRound: 'QF' },
+    { level: 1000, maxRound: 'QF' },
+    { level: 500, maxRound: 'QF' },
+    { level: 250, maxRound: 'QF' },
+    { level: 250, maxRound: 'Q2' },
+  ];
+  return specs.map((s) => enrichCard(s));
 }

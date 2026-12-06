@@ -1,6 +1,6 @@
 import { Api, Auth, getUser } from './api.js';
 import { clearSession, getToken } from './auth.js';
-import { enrichCard, enrichCards } from './reviveCard.js';
+import { cardLegendItems, enrichCard, enrichCards } from './reviveCard.js';
 
 const app = document.getElementById('app');
 let toastTimer = null;
@@ -714,6 +714,29 @@ const STATUS_ZH = {
   expired: '过期',
 };
 
+function reviveCardLegendHtml() {
+  const items = cardLegendItems();
+  return `
+  <div class="panel">
+    <h3 style="margin-top:0">复活卡图例</h3>
+    <p class="muted" style="margin-top:0">五种卡面如下；级别向下兼容，资格赛卡仅用于资格赛轮次。</p>
+    <div class="revive-grid" style="margin-top:12px">
+      ${items
+        .map(
+          (c) => `
+        <div class="revive-card">
+          <img src="${esc(c.imageUrl)}" alt="${esc(c.title)}" />
+          <div class="body">
+            <div class="title">${esc(c.title)}</div>
+            <div class="meta">级别 ${esc(c.level)} · 至 ${esc(c.maxRound)}</div>
+          </div>
+        </div>`,
+        )
+        .join('')}
+    </div>
+  </div>`;
+}
+
 async function fillTournamentRevivePanel(entryId, onDone) {
   const panel = document.getElementById('revive-panel');
   const hint = document.getElementById('revive-hint');
@@ -796,6 +819,7 @@ async function renderBag() {
           <p class="lead">钱包 ${esc(inv.wallet ?? 0)} · 可用复活卡 ${esc(available)} 张 · <a href="#/shop">去商店</a></p>
         </div>
       </div>
+      ${reviveCardLegendHtml()}
       <div class="panel">
         <h3>复活卡数量</h3>
         <p class="muted" style="margin-top:0">使用请到对应赛事页（出局后）</p>
@@ -866,6 +890,7 @@ async function renderShop() {
           <p class="lead">余额 ${esc(wallet)} 虚拟币 · <a href="#/bag">看物品</a></p>
         </div>
       </div>
+      ${reviveCardLegendHtml()}
       <div class="panel">
         <p class="muted" style="margin-top:0">${esc(shop.note || '用虚拟币购买复活卡')}</p>
         <div class="revive-grid" style="margin-top:12px">
@@ -874,7 +899,7 @@ async function renderShop() {
               .map(
                 (s) => `
             <button class="revive-card" data-sku="${esc(s.skuId || s.id)}" ${s.affordable === false ? 'data-poor="1"' : ''}>
-              <img src="${esc(s.imageUrl)}" alt="" />
+              <img src="${esc(s.imageUrl)}" alt="${esc(s.title || '')}" />
               <div class="body">
                 <div class="title">${esc(s.title || s.name || s.label)}</div>
                 <div class="meta">${esc(s.price ?? '—')} 币${s.affordable === false ? ' · 余额不足' : ''}</div>
