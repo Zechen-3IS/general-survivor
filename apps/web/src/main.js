@@ -431,9 +431,26 @@ async function renderTournament(params) {
     const entry = t.activeEntry || t.myEntry || null;
     const canRegister =
       tourRes.ok && !entry && (t.status === 'open' || t.canRegister !== false);
-    const rawBoard = boardData.board || boardData.rows || [];
+    const boardPublished = boardData.boardPublished !== false;
+    const rawBoard = boardPublished ? boardData.board || boardData.rows || [] : [];
     const rows = rawBoard.map(formatBoardRow);
-    const entryTotal = boardData.entryTotal ?? rows.length;
+    const entryTotal = boardPublished
+      ? boardData.entryTotal ?? rows.length
+      : 0;
+    const boardHint = boardPublished
+      ? ''
+      : boardData.boardPublishReason || '报名截止并完成调剂后公布正赛与资格赛名单';
+    const mainCount = boardData.mainCount;
+    const qualCount = boardData.qualCount;
+    const boardMeta = boardPublished
+      ? [
+          typeof mainCount === 'number' ? `正赛 ${mainCount}` : '',
+          typeof qualCount === 'number' ? `资格赛 ${qualCount}` : '',
+          `${entryTotal} 人`,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : '名单未公布';
     app.innerHTML = shell(
       `
       <div class="page-head">
@@ -474,13 +491,15 @@ async function renderTournament(params) {
       </div>
       <div class="panel">
         <div class="row" style="justify-content:space-between;margin-bottom:8px">
-          <h3 style="margin:0">选人榜</h3>
-          <span class="muted">${esc(entryTotal)} 人</span>
+          <h3 style="margin:0">参赛名单</h3>
+          <span class="muted">${esc(boardMeta)}</span>
         </div>
         ${
-          boardRes.ok
-            ? boardListHtml(rows)
-            : `<p class="error">${esc(boardRes.message || '选人榜加载失败')}</p>`
+          !boardRes.ok
+            ? `<p class="error">${esc(boardRes.message || '名单加载失败')}</p>`
+            : boardPublished
+              ? boardListHtml(rows)
+              : `<p class="muted" style="margin:0">${esc(boardHint)}</p>`
         }
       </div>
     `,

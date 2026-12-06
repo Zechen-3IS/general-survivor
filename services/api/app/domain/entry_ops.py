@@ -77,6 +77,53 @@ def same_week_same_tour_block_reason(
     return f"同周{line}只能报名一站，你已报名「{other.name}」"
 
 
+def entry_board_publish_state(
+    db: Session, tournament: Tournament, *, today=None, days_before: int = 1
+) -> tuple[bool, str]:
+    """报名名单是否可公示。
+
+    报名截止（与调剂窗口起点一致：开赛前 days_before 天）之前不展示；
+    同周同性别线仍有 pending（待分签）时不展示；
+    两者都满足后，统一公示本站正赛与资格赛名单。
+    """
+    from datetime import date as _date, timedelta
+
+    today = today or _date.today()
+    if not tournament:
+        return False, "赛事不存在"
+
+    line = (tournament.tour or "").upper()
+    tours = (
+        tours_in_slot_line(db, tournament.slot_id, line)
+        if tournament.slot_id
+        else [tournament]
+    )
+    if not tours:
+        tours = [tournament]
+    ids = [t.id for t in tours]
+    start = slot_earliest_start(tours) or tournament.start_date
+
+    pending_n = int(
+        db.scalar(
+            select(func.count())
+            .select_from(Entry)
+            .where(
+                Entry.tournament_id.in_(ids),
+                Entry.status == "alive",
+                Entry.draw == "pending",
+            )
+        )
+        or 0
+    )
+    if pending_n > 0:
+        return False, "调剂尚未完成，正赛与资格赛名单将在调剂完成后公布"
+
+    if start and today < start - timedelta(days=days_before):
+        return False, "报名尚未截止，名单将在调剂完成后公布"
+
+    return True, ""
+
+
 def slot_earliest_start(tours: List[Tournament]):
     dates = [t.start_date for t in tours if t.start_date]
     return min(dates) if dates else None

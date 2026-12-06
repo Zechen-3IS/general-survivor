@@ -1055,14 +1055,18 @@ def sync_and_replay_tournament(
 
 
 def build_tournament_board(db: Session, tournament_id: str, *, limit: int = 0) -> dict:
-    """本站选人榜。
+    """本站选人榜 / 正赛·资格赛名单。
 
     limit=0 表示返回全部报名（完结站需能看到资格赛出局等低分行）；
     正数时按本站积分截断前 N。
+    报名截止前或调剂未完成时不返回选手名单（boardPublished=false）。
     """
+    from app.domain.entry_ops import entry_board_publish_state
+
     t = db.get(Tournament, tournament_id)
     if not t:
         raise ValueError("赛事不存在")
+    published, publish_reason = entry_board_publish_state(db, t)
     days = list(
         db.scalars(
             select(TournamentDay)
@@ -1074,9 +1078,17 @@ def build_tournament_board(db: Session, tournament_id: str, *, limit: int = 0) -
         db.scalars(select(Match).where(Match.tournament_id == tournament_id).order_by(Match.day_index.asc()))
     )
     entries = list(db.scalars(select(Entry).where(Entry.tournament_id == tournament_id)))
-    entries.sort(key=lambda e: (-float(e.tournament_points or 0), e.id))
+    # 公示名单：正赛在前，资格赛随后；同分按积分
+    def _entry_sort_key(e: Entry):
+        draw = (e.draw or "").lower()
+        draw_rank = 0 if draw == "main" else 1 if draw == "qual" else 2
+        return (draw_rank, -float(e.tournament_points or 0), e.id)
+
+    entries.sort(key=_entry_sort_key)
     entry_total = len(entries)
-    if limit and limit > 0:
+    if not published:
+        entries = []
+    elif limit and limit > 0:
         entries = entries[:limit]
 
     board = []
@@ -1223,6 +1235,8 @@ def build_tournament_board(db: Session, tournament_id: str, *, limit: int = 0) -
                 "pPrize": d.p_prize,
             }
         )
+    main_count = sum(1 for e in board if (e.get("draw") or "").lower() == "main")
+    qual_count = sum(1 for e in board if (e.get("draw") or "").lower() == "qual")
     return {
         "tournament": {
             "id": t.id,
@@ -1236,10 +1250,16 @@ def build_tournament_board(db: Session, tournament_id: str, *, limit: int = 0) -
         },
         "days": day_rows_out,
         "matches": match_rows,
-        "hasQualifying": any(r["isQualifying"] for r in match_rows),
-        "board": board if has_real else [],
-        "entryTotal": entry_total,
-        "boardTruncated": bool(limit and limit > 0 and entry_total > len(board)),
+        "hasQualifying": any(r["isQualifying"] for r in match_rows)
+        or any((e.get("draw") or "").lower() == "qual" for e in board),
+        "board": board,
+        "boardPublished": published,
+        "boardPublishReason": publish_reason if not published else "",
+        "entryTotal": entry_total if published else 0,
+        "registeredCount": entry_total,
+        "mainCount": main_count,
+        "qualCount": qual_count,
+        "boardTruncated": bool(published and limit and limit > 0 and entry_total > len(board)),
         "needsSync": not has_real,
         "note": "",
     }
