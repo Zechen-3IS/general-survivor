@@ -6,7 +6,8 @@ from app.main import app, _ensure_sqlite_columns
 def test_web_register_and_login():
     _ensure_sqlite_columns()
     with TestClient(app) as client:
-        nick = "网页测试甲"
+        import time
+        nick = f"网页测试{int(time.time())%100000}"
         password = "pass1234"
         r = client.post("/auth/register", json={"nickname": nick, "password": password})
         assert r.status_code == 200, r.text
