@@ -444,7 +444,8 @@ async function renderTournament(params) {
       </div>
       <div class="panel" id="revive-panel" hidden>
         <h3 style="margin-top:0">使用复活卡</h3>
-        <p class="muted" id="revive-hint" style="margin-top:0">加载复活资格…</p>
+        ${reviveRulesBoxHtml()}
+        <p class="muted" id="revive-hint" style="margin-top:12px">加载复活资格…</p>
         <div class="revive-grid" id="revive-cards"></div>
       </div>
       <div class="panel">
@@ -714,6 +715,21 @@ const STATUS_ZH = {
   expired: '过期',
 };
 
+function reviveRulesBoxHtml() {
+  return `
+  <aside class="rules-callout" aria-label="复活卡规则">
+    <h3>复活卡怎么用</h3>
+    <ul>
+      <li>只在<strong>本站出局之后</strong>、赛事还在进行中时使用；每站最多用一次。使用入口在<strong>对应赛事页</strong>。</li>
+      <li>须等<strong>出局次日</strong>起才能用，并在<strong>下一比赛日当天结束前</strong>用掉；错过窗口或赛事已结束，就不能再复活。</li>
+      <li>卡面标明可用的<strong>赛事级别</strong>（该级别及更低级别可用）和<strong>最晚轮次</strong>（该轮及更早可用）。最高只能用到四分之一决赛对应日，半决赛、决赛日不能用。</li>
+      <li>使用后由系统在出局当天自动代选一名「当天获胜、排名最高、且你还没用过」的球员；代选成功则当天改为幸存，原消耗池保留。因无人可选被迫出局时不能复活。</li>
+      <li>复活后本站<strong>不再分奖金</strong>。之后再出局时，出局前已拿到的分照算，复活后多活出来的那一段积分按卡面折扣折算（当前卡统一为八折）。</li>
+      <li>新账号默认没有复活卡，可在商店用虚拟币购买；夺冠等途径也可能获得，细则以商店与赛果为准。</li>
+    </ul>
+  </aside>`;
+}
+
 async function fillTournamentRevivePanel(entryId, onDone) {
   const panel = document.getElementById('revive-panel');
   const hint = document.getElementById('revive-hint');
@@ -796,6 +812,7 @@ async function renderBag() {
           <p class="lead">钱包 ${esc(inv.wallet ?? 0)} · 可用复活卡 ${esc(available)} 张 · <a href="#/shop">去商店</a></p>
         </div>
       </div>
+      ${reviveRulesBoxHtml()}
       <div class="panel">
         <h3>复活卡数量</h3>
         <p class="muted" style="margin-top:0">使用请到对应赛事页（出局后）</p>
@@ -863,9 +880,10 @@ async function renderShop() {
       <div class="page-head">
         <div>
           <h1>商店</h1>
-          <p class="lead">余额 ${esc(wallet)} 虚拟币 · η=0.8 · <a href="#/bag">看物品</a></p>
+          <p class="lead">余额 ${esc(wallet)} 虚拟币 · <a href="#/bag">看物品</a></p>
         </div>
       </div>
+      ${reviveRulesBoxHtml()}
       <div class="panel">
         <p class="muted" style="margin-top:0">${esc(shop.note || '用虚拟币购买复活卡')}</p>
         <div class="revive-grid" style="margin-top:12px">
@@ -983,9 +1001,10 @@ async function renderRules() {
       <div class="page-head">
         <div>
           <h1>规则摘要</h1>
-          <p class="lead">完整规则见仓库 rule.md</p>
+          <p class="lead">先看复活卡说明，其余为系统摘要</p>
         </div>
       </div>
+      ${reviveRulesBoxHtml()}
       <div class="panel">
         ${
           sections.length
