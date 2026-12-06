@@ -15,7 +15,6 @@ from app.seed import (
     ensure_washington_500,
     seed_if_empty,
 )
-from app.serializers import ensure_demo_user
 
 settings = get_settings()
 
