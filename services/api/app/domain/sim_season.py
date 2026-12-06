@@ -228,7 +228,6 @@ def _materialize_event(
     draw_refs: Optional[list] = None,
 ) -> Tournament:
     days_n, score, prize, capacity = _profile(ev.level)
-    ladder_note = "级别示意梯"
     try:
         from app.domain.sync_official_ladders import ladder_for_event
 
@@ -241,7 +240,6 @@ def _materialize_event(
         days_n = len(official.days)
         score = official.score_ladder
         prize = official.prize_ladder
-        ladder_note = "丘网官方积分/奖金"
         _official_days = official.days
     except Exception:  # noqa: BLE001
         _official_days = None
@@ -254,8 +252,8 @@ def _materialize_event(
         slot = CalendarSlot(
             id=slot_id,
             label=f"{ev.season} · {ev.name_zh or ev.name}",
-            note=f"模拟赛历 · 正赛 {ev.start_date.isoformat()} 起",
-            register_hint="同周 ATP / WTA 各可报名一站",
+            note="",
+            register_hint="",
         )
         db.add(slot)
         db.flush()
@@ -290,7 +288,7 @@ def _materialize_event(
         t.score_ladder_json = json.dumps(score)
         t.prize_ladder_json = json.dumps(prize)
         t.candidate_capacity = max(1, int(capacity * 0.75))
-        t.blurb = f"模拟站 · {ladder_note} · {ev.name}"
+        t.blurb = ""
     else:
         t = Tournament(
             id=tid,
@@ -309,7 +307,7 @@ def _materialize_event(
             bye_n=rng.choice([0, 0, 2, 4]) if _norm_level(ev.level) in ("GS", "1000") else 0,
             entry_count=0,
             candidate_capacity=max(1, int(capacity * 0.75)),
-            blurb=f"模拟站 · {ladder_note} · {ev.name}",
+            blurb="",
             score_ladder_json=json.dumps(score),
             prize_ladder_json=json.dumps(prize),
         )

@@ -23,13 +23,36 @@ def sync_slot_copy(db: Session) -> None:
     if not slot:
         return
     slot.label = "加拿大公开赛周"
-    slot.note = "可报名示意站：ATP 蒙特利尔 + WTA 多伦多（本地 Seed，非官网实时）"
-    slot.register_hint = "同周 ATP / WTA 各可报名一站"
+    slot.note = ""
+    slot.register_hint = ""
     db.commit()
+
+
+def scrub_meta_player_copy(db: Session) -> None:
+    """清掉库里面向玩家的实现/示意类文案（模拟站、级别示意梯等）。"""
+    markers = ("模拟", "示意", "丘网", "级别示意", "本地 Seed", "非官网")
+    dirty = False
+    for t in db.scalars(select(Tournament)).all():
+        blurb = t.blurb or ""
+        if blurb and any(m in blurb for m in markers):
+            t.blurb = ""
+            dirty = True
+    for slot in db.scalars(select(CalendarSlot)).all():
+        note = slot.note or ""
+        hint = slot.register_hint or ""
+        if note and any(m in note for m in markers):
+            slot.note = ""
+            dirty = True
+        if hint and any(m in hint for m in ("示意", "本地 Seed", "非官网")):
+            slot.register_hint = ""
+            dirty = True
+    if dirty:
+        db.commit()
 
 
 def cleanup_demo_tournament(db: Session) -> None:
     """移除早期 Seed 里的「示例 250 站」（若仍存在）。"""
+    scrub_meta_player_copy(db)
     exists = db.get(Tournament, DEMO_TOURNAMENT_ID)
     if not exists:
         sync_slot_copy(db)
@@ -51,8 +74,8 @@ def cleanup_demo_tournament(db: Session) -> None:
     db.execute(delete(Tournament).where(Tournament.id == DEMO_TOURNAMENT_ID))
 
     toronto = db.get(Tournament, "t-toronto-1000")
-    if toronto and "只能报名其中一站" in (toronto.blurb or ""):
-        toronto.blurb = "WTA 1000 合赛周示意。与蒙特利尔同属一时段；男子线与女子线报名名额分开计算。"
+    if toronto and toronto.blurb:
+        toronto.blurb = ""
     db.commit()
     sync_slot_copy(db)
 
@@ -111,7 +134,7 @@ def seed_if_empty(db: Session) -> None:
             bye_n=4,
             entry_count=128,
             candidate_capacity=96,
-            blurb="ATP 1000。候选容量内自动入围正赛；容量外可选择服从调剂（同性别线）。",
+            blurb="",
             score_ladder_json=json.dumps([0, 10, 25, 50, 90, 160, 280, 500]),
             prize_ladder_json=json.dumps([0, 100, 200, 400, 800, 1500, 2800, 5000]),
         ),
@@ -132,7 +155,7 @@ def seed_if_empty(db: Session) -> None:
             bye_n=2,
             entry_count=110,
             candidate_capacity=90,
-            blurb="WTA 1000 合赛周示意。与蒙特利尔同属一时段；男子线与女子线报名名额分开计算。",
+            blurb="",
             score_ladder_json=json.dumps([0, 10, 25, 50, 90, 160, 280, 500]),
             prize_ladder_json=json.dumps([0, 80, 160, 320, 640, 1200, 2200, 4000]),
         ),
@@ -299,7 +322,7 @@ def ensure_washington_500(db: Session) -> None:
             bye_n=0,
             entry_count=0,
             candidate_capacity=2,
-            blurb="ATP 500（管理端调剂示意站）。与蒙特利尔同属男子线；正赛容量刻意偏小以便演示调剂。",
+            blurb="",
             score_ladder_json=json.dumps([0, 8, 20, 40, 70, 120]),
             prize_ladder_json=json.dumps([0, 40, 80, 160, 320, 600]),
         )

@@ -8,6 +8,18 @@ from sqlalchemy.orm import Session
 from app.models import Entry, Tournament, TournamentDay, User
 from app.domain.day_labels import build_day_label_map, day_label_for, is_qual_day
 
+_META_BLURB_MARKERS = ("模拟", "示意", "丘网", "级别示意", "本地 Seed", "非官网")
+
+
+def public_blurb(raw: Optional[str]) -> str:
+    """玩家可见简介：过滤掉实现/数据源类说明。"""
+    text = (raw or "").strip()
+    if not text:
+        return ""
+    if any(m in text for m in _META_BLURB_MARKERS):
+        return ""
+    return text
+
 
 def tournament_to_dict(
     t: Tournament,
@@ -30,7 +42,7 @@ def tournament_to_dict(
         "byeN": t.bye_n,
         "entryCount": t.entry_count,
         "candidateCapacity": t.candidate_capacity,
-        "blurb": t.blurb,
+        "blurb": public_blurb(t.blurb),
         "scoreLadder": json.loads(t.score_ladder_json or "[]"),
         "prizeLadder": json.loads(t.prize_ladder_json or "[]"),
     }

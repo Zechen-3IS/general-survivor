@@ -421,7 +421,11 @@ async function renderTournament(params) {
         </div>
       </div>
       <div class="panel">
-        ${t.blurb ? `<p class="lead" style="margin-top:0">${esc(t.blurb)}</p>` : ''}
+        ${
+          t.blurb && !/模拟|示意|丘网|级别示意|本地 Seed|非官网/.test(String(t.blurb))
+            ? `<p class="lead" style="margin-top:0">${esc(t.blurb)}</p>`
+            : ''
+        }
         ${
           entry
             ? `<p>已报名 · ${esc(entry.draw || '')} · ${esc(entry.status || '')}</p>
