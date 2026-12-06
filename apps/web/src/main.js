@@ -960,6 +960,7 @@ async function renderMine() {
           <button class="btn ghost sm" id="logout">退出登录</button>
         </div>
       </div>
+      ${reviveRulesBoxHtml()}
       <div class="panel">
         <h3>我的报名</h3>
         <div class="card-list">
