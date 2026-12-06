@@ -1,6 +1,6 @@
 import { Api, Auth, getUser } from './api.js';
 import { clearSession, getToken } from './auth.js';
-import { cardLegendItems, enrichCard, enrichCards } from './reviveCard.js';
+import { enrichCard, enrichCards } from './reviveCard.js';
 
 const app = document.getElementById('app');
 let toastTimer = null;
@@ -714,27 +714,89 @@ const STATUS_ZH = {
   expired: '过期',
 };
 
-function reviveCardLegendHtml() {
-  const items = cardLegendItems();
-  return `
-  <div class="panel" id="revive-legend">
-    <h3 style="margin-top:0">复活卡图例</h3>
-    <p class="muted" style="margin-top:0">五种卡面如下；级别向下兼容，资格赛卡仅用于资格赛轮次。</p>
-    <div class="revive-grid" style="margin-top:12px">
-      ${items
-        .map(
-          (c) => `
-        <div class="revive-card">
-          <img src="${esc(c.imageUrl)}" alt="${esc(c.title)}" loading="eager" decoding="async" />
-          <div class="body">
-            <div class="title">${esc(c.title)}</div>
-            <div class="meta">级别 ${esc(c.level)} · 至 ${esc(c.maxRound)}</div>
-          </div>
-        </div>`,
-        )
-        .join('')}
-    </div>
-  </div>`;
+function closeModal() {
+  document.getElementById('app-modal')?.remove();
+}
+
+function openModal({ title, bodyHtml, actions = [] }) {
+  closeModal();
+  const root = document.createElement('div');
+  root.id = 'app-modal';
+  root.className = 'modal-root';
+  root.innerHTML = `
+    <div class="modal-backdrop" data-modal-dismiss="1"></div>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+      <h3 class="modal-title">${esc(title)}</h3>
+      <div class="modal-body">${bodyHtml}</div>
+      <div class="modal-actions">
+        ${actions
+          .map(
+            (a) =>
+              `<button type="button" class="btn ${a.ghost ? 'ghost' : ''} ${a.sm ? 'sm' : ''}" data-modal-action="${esc(a.id)}">${esc(a.label)}</button>`,
+          )
+          .join('')}
+      </div>
+    </div>`;
+  document.body.appendChild(root);
+  root.querySelector('[data-modal-dismiss]')?.addEventListener('click', closeModal);
+  root.querySelectorAll('[data-modal-action]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-modal-action');
+      const action = actions.find((a) => a.id === id);
+      action?.onClick?.(btn);
+    });
+  });
+  return root;
+}
+
+function openShopBuyModal(sku, wallet, { requireLogin = false } = {}) {
+  const title = sku.title || sku.name || sku.label || '复活卡';
+  const price = Number(sku.price ?? 0);
+  openModal({
+    title: '购买复活卡',
+    bodyHtml: `
+      <div class="shop-buy-preview">
+        <img src="${esc(sku.imageUrl)}" alt="${esc(title)}" />
+        <div>
+          <div class="title">${esc(title)}</div>
+          <div class="meta">价格 ${esc(price)} 虚拟币</div>
+          <div class="meta">当前余额 ${esc(wallet)} 虚拟币</div>
+        </div>
+      </div>`,
+    actions: [
+      {
+        id: 'cancel',
+        label: '取消',
+        ghost: true,
+        onClick: () => closeModal(),
+      },
+      {
+        id: 'buy',
+        label: '购买',
+        onClick: async (btn) => {
+          if (requireLogin || !getToken()) {
+            closeModal();
+            go(`/login?next=${encodeURIComponent('/shop')}`);
+            return;
+          }
+          if (Number(wallet) < price) {
+            toast('虚拟币不足');
+            return;
+          }
+          btn.disabled = true;
+          try {
+            const r = await Api.buyReviveCard(sku.skuId || sku.id);
+            toast((r.data && r.data.message) || '购买成功');
+            closeModal();
+            renderShop();
+          } catch (err) {
+            toast(err.message || '购买失败');
+            btn.disabled = false;
+          }
+        },
+      },
+    ],
+  });
 }
 
 async function fillTournamentRevivePanel(entryId, onDone) {
@@ -819,7 +881,6 @@ async function renderBag() {
           <p class="lead">钱包 ${esc(inv.wallet ?? 0)} · 可用复活卡 ${esc(available)} 张 · <a href="#/shop">去商店</a></p>
         </div>
       </div>
-      ${reviveCardLegendHtml()}
       <div class="panel">
         <h3>复活卡数量</h3>
         <p class="muted" style="margin-top:0">使用请到对应赛事页（出局后）</p>
@@ -874,24 +935,61 @@ async function renderBag() {
   }
 }
 
-async function renderShop() {
-  // 图例未登录也可看，避免刷新丢登录后整页跳登录、以为「没图」
-  if (!getToken()) {
-    app.innerHTML = shell(
-      `
-      <div class="page-head">
-        <div>
-          <h1>商店</h1>
-          <p class="lead">浏览卡面无需登录 · <a href="#/login?next=${encodeURIComponent('/shop')}">登录后购买</a></p>
-        </div>
+const GUEST_SHOP_SKUS = [
+  { id: 'sku-qual-q2', level: 250, maxRound: 'Q2', price: 60 },
+  { id: 'sku-250-qf', level: 250, maxRound: 'QF', price: 80 },
+  { id: 'sku-500-qf', level: 500, maxRound: 'QF', price: 150 },
+  { id: 'sku-1000-qf', level: 1000, maxRound: 'QF', price: 280 },
+  { id: 'sku-gs-qf', level: 2000, maxRound: 'QF', price: 420 },
+].map((s) => enrichCard({ ...s, skuId: s.id }));
+
+function paintShopGrid(skus, wallet, { guest = false } = {}) {
+  app.innerHTML = shell(
+    `
+    <div class="page-head">
+      <div>
+        <h1>商店</h1>
+        <p class="lead">${
+          guest
+            ? `浏览卡面 · <a href="#/login?next=${encodeURIComponent('/shop')}">登录后购买</a>`
+            : `余额 ${esc(wallet)} 虚拟币 · <a href="#/bag">看物品</a>`
+        }</p>
       </div>
-      ${reviveCardLegendHtml()}
-      <div class="panel">
-        <p class="muted" style="margin-top:0">登录后可用虚拟币购买对应级别复活卡。</p>
-        <p><a class="btn" href="#/login?next=${encodeURIComponent('/shop')}">去登录</a></p>
-      </div>`,
-      '/shop',
-    );
+    </div>
+    <div class="panel">
+      <p class="muted" style="margin-top:0">点击卡面查看并购买；级别向下兼容。</p>
+      <div class="revive-grid" style="margin-top:12px">
+        ${
+          skus
+            .map(
+              (s, i) => `
+          <button type="button" class="revive-card" data-shop-idx="${i}">
+            <img src="${esc(s.imageUrl)}" alt="${esc(s.title || '')}" loading="eager" decoding="async" />
+            <div class="body">
+              <div class="title">${esc(s.title || s.name || s.label)}</div>
+              <div class="meta">${esc(s.price ?? '—')} 币</div>
+            </div>
+          </button>`,
+            )
+            .join('') || '<p class="empty">暂无商品</p>'
+        }
+      </div>
+    </div>`,
+    '/shop',
+  );
+  app.querySelectorAll('[data-shop-idx]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.getAttribute('data-shop-idx'));
+      const sku = skus[idx];
+      if (!sku) return;
+      openShopBuyModal(sku, wallet, { requireLogin: guest });
+    });
+  });
+}
+
+async function renderShop() {
+  if (!getToken()) {
+    paintShopGrid(GUEST_SHOP_SKUS, 0, { guest: true });
     return;
   }
   app.innerHTML = shell(`<div class="panel"><p class="muted">加载商店…</p></div>`, '/shop');
@@ -899,61 +997,10 @@ async function renderShop() {
     const shopRes = await Api.getReviveShop();
     const shop = shopRes.data || {};
     const skus = enrichCards(shop.items || shop.skus || []);
-    const wallet = shop.wallet ?? 0;
-    app.innerHTML = shell(
-      `
-      <div class="page-head">
-        <div>
-          <h1>商店</h1>
-          <p class="lead">余额 ${esc(wallet)} 虚拟币 · <a href="#/bag">看物品</a></p>
-        </div>
-      </div>
-      ${reviveCardLegendHtml()}
-      <div class="panel">
-        <p class="muted" style="margin-top:0">${esc(shop.note || '用虚拟币购买复活卡')}</p>
-        <div class="revive-grid" style="margin-top:12px">
-          ${
-            skus
-              .map(
-                (s) => `
-            <button class="revive-card" data-sku="${esc(s.skuId || s.id)}" ${s.affordable === false ? 'data-poor="1"' : ''}>
-              <img src="${esc(s.imageUrl)}" alt="${esc(s.title || '')}" loading="eager" decoding="async" />
-              <div class="body">
-                <div class="title">${esc(s.title || s.name || s.label)}</div>
-                <div class="meta">${esc(s.price ?? '—')} 币${s.affordable === false ? ' · 余额不足' : ''}</div>
-              </div>
-            </button>`,
-              )
-              .join('') || '<p class="empty">暂无商品</p>'
-          }
-        </div>
-      </div>`,
-      '/shop',
-    );
-    app.querySelectorAll('[data-sku]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        if (btn.getAttribute('data-poor') === '1') {
-          toast('虚拟币不足');
-          return;
-        }
-        const skuId = btn.getAttribute('data-sku');
-        const title =
-          btn.querySelector('.title')?.textContent || '复活卡';
-        if (!confirm(`确认购买「${title}」？`)) return;
-        try {
-          const r = await Api.buyReviveCard(skuId);
-          toast((r.data && r.data.message) || '购买成功');
-          renderShop();
-        } catch (err) {
-          toast(err.message || '购买失败');
-        }
-      });
-    });
+    paintShopGrid(skus, shop.wallet ?? 0, { guest: false });
   } catch (err) {
     app.innerHTML = shell(
-      `
-      ${reviveCardLegendHtml()}
-      <div class="panel"><p class="error">${esc(err.message)}</p></div>`,
+      `<div class="panel"><p class="error">${esc(err.message)}</p></div>`,
       '/shop',
     );
   }
