@@ -1241,10 +1241,6 @@ def build_tournament_board(db: Session, tournament_id: str, *, limit: int = 0) -
         "entryTotal": entry_total,
         "boardTruncated": bool(limit and limit > 0 and entry_total > len(board)),
         "needsSync": not has_real,
-        "note": (
-            "赛程与结算均来自丘网真实签表；模拟玩家按真胜负选人结算。"
-            if has_real
-            else "尚未同步丘网签表。打开本页将自动拉取。"
-        ),
+        "note": "",
     }
 

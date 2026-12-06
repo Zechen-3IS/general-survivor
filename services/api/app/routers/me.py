@@ -171,6 +171,6 @@ def _tournament_rank(db: Session, tournament_id: str) -> dict:
     return {
         "title": f"{tour.name} · 本站榜",
         "tournamentId": tour.id,
-        "note": "按本站积分排序；复活折扣在再次出局后计入。",
+        "note": "",
         "rows": rows,
     }

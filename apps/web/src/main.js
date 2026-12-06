@@ -204,13 +204,13 @@ async function renderCalendar(params = {}) {
     const data = res.data || {};
     const tournaments = data.tournaments || [];
     const weeks = buildWeekGroups(tournaments, tour);
-    const doneN = tournaments.filter((t) => t.finished).length;
+    const totalN = data.counts?.total ?? tournaments.length;
 
     let html = `
       <div class="page-head">
         <div>
           <h1>2027 赛季赛历</h1>
-          <p class="lead">${esc(data.counts?.total ?? tournaments.length)} 站 · 未结束按时间顺序 · 已结束 ${doneN} 站沉底 · ${tour}</p>
+          <p class="lead">${esc(totalN)} 站 · ${tour}</p>
         </div>
         <div class="seg" id="cal-tour">
           <button type="button" data-tour="ATP" class="${tour === 'ATP' ? 'active' : ''}">ATP</button>
@@ -253,7 +253,6 @@ async function renderCalendar(params = {}) {
       html += `
         <div class="panel">
           <h3>${esc(home.data?.weekLabel || '当前周')}</h3>
-          <p class="lead">全年赛历为空，回退本周</p>
           <div class="card-list">
             ${
               tours
@@ -340,7 +339,7 @@ function formatBoardRow(row) {
 }
 
 function boardListHtml(rows) {
-  if (!rows.length) return '<p class="empty">暂无模拟选人数据</p>';
+  if (!rows.length) return '<p class="empty">暂无选人数据</p>';
   return `
     <div class="board-list">
       ${rows
@@ -408,10 +407,6 @@ async function renderTournament(params) {
     const rawBoard = boardData.board || boardData.rows || [];
     const rows = rawBoard.map(formatBoardRow);
     const entryTotal = boardData.entryTotal ?? rows.length;
-    const syncNote = boardData.syncError
-      ? `同步告警：${boardData.syncError}`
-      : boardData.note || '';
-
     app.innerHTML = shell(
       `
       <div class="page-head">
@@ -449,10 +444,9 @@ async function renderTournament(params) {
       </div>
       <div class="panel">
         <div class="row" style="justify-content:space-between;margin-bottom:8px">
-          <h3 style="margin:0">模拟选人榜</h3>
-          <span class="muted">共 ${esc(entryTotal)} 人 · 点击展开轨迹</span>
+          <h3 style="margin:0">选人榜</h3>
+          <span class="muted">${esc(entryTotal)} 人</span>
         </div>
-        ${syncNote ? `<p class="muted">${esc(syncNote)}</p>` : ''}
         ${
           boardRes.ok
             ? boardListHtml(rows)
@@ -883,7 +877,6 @@ async function renderBag() {
       </div>
       <div class="panel">
         <h3>复活卡数量</h3>
-        <p class="muted" style="margin-top:0">使用请到对应赛事页（出局后）</p>
         <div class="card-list">
           ${
             groups.length
@@ -951,14 +944,13 @@ function paintShopGrid(skus, wallet, { guest = false } = {}) {
         <h1>商店</h1>
         <p class="lead">${
           guest
-            ? `浏览卡面 · <a href="#/login?next=${encodeURIComponent('/shop')}">登录后购买</a>`
+            ? `<a href="#/login?next=${encodeURIComponent('/shop')}">登录后购买</a>`
             : `余额 ${esc(wallet)} 虚拟币 · <a href="#/bag">看物品</a>`
         }</p>
       </div>
     </div>
     <div class="panel">
-      <p class="muted" style="margin-top:0">点击卡面查看并购买；级别向下兼容。</p>
-      <div class="revive-grid" style="margin-top:12px">
+      <div class="revive-grid" style="margin-top:0">
         ${
           skus
             .map(
@@ -1078,7 +1070,7 @@ function rulesSectionsHtml(sections) {
 
 async function renderRules() {
   if (!requireAuth('/rules')) return;
-  app.innerHTML = shell(`<div class="panel"><p class="muted">正在载入规则全文…</p></div>`, '/mine');
+  app.innerHTML = shell(`<div class="panel"><p class="muted">加载规则…</p></div>`, '/mine');
   let sections = [];
   try {
     const res = await Api.getRulesSummary();
@@ -1108,7 +1100,6 @@ async function renderRules() {
     <div class="page-head">
       <div>
         <h1>游戏规则</h1>
-        <p class="lead">规范性全文 · 共 ${esc(sections.length)} 章</p>
       </div>
     </div>
     <div class="panel rules-doc">

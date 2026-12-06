@@ -69,7 +69,7 @@ def list_shop_catalog(wallet: float = 0) -> Dict[str, Any]:
     return {
         "wallet": float(wallet or 0),
         "currency": "虚拟币",
-        "note": "用赛事奖金兑换的虚拟币购买；按赛事级别选购，向下兼容。",
+        "note": "",
         "items": items,
     }
 
