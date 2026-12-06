@@ -7,27 +7,10 @@ from app.core.security import get_current_user
 from app.domain.ranking import season_leaderboard, user_season_detail
 from app.domain.revive import ensure_starter_inventory, list_user_cards, revive_eligibility
 from app.models import Entry, Tournament, User
+from app.domain.rules_copy import FULL_RULES
 from app.serializers import entry_to_dict
 
 router = APIRouter(tags=["me"])
-
-RULES_SUMMARY = [
-    {
-        "title": "核心玩法",
-        "lines": [
-            "每个比赛日从当日出赛场次中选一名主选球员；获胜则幸存，输球则出局。",
-            "本站得分按存活到的最后一日积分结算；使用复活卡后按折扣公式结算。",
-            "同周 ATP / WTA 各可报名一站。",
-        ],
-    },
-    {
-        "title": "当前版本",
-        "lines": [
-            "F6：复活卡代选、本站排行榜、52 周总榜、虚拟钱包（幸存日奖池均分）。",
-            "复活须赛中、出局次日窗口内使用；赛事结束后不可复活；每站最多一次。",
-        ],
-    },
-]
 
 
 def _catch_up_user_entries_task(user_id: int) -> None:
@@ -42,7 +25,8 @@ def _catch_up_user_entries_task(user_id: int) -> None:
 
 @router.get("/meta/rules-summary")
 def rules_summary():
-    return RULES_SUMMARY
+    """完整规则文本（书面语）。返回 section 列表供网页/小程序渲染。"""
+    return FULL_RULES
 
 
 @router.get("/me")
