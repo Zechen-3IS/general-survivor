@@ -444,8 +444,7 @@ async function renderTournament(params) {
       </div>
       <div class="panel" id="revive-panel" hidden>
         <h3 style="margin-top:0">使用复活卡</h3>
-        ${reviveRulesBoxHtml()}
-        <p class="muted" id="revive-hint" style="margin-top:12px">加载复活资格…</p>
+        <p class="muted" id="revive-hint" style="margin-top:0">加载复活资格…</p>
         <div class="revive-grid" id="revive-cards"></div>
       </div>
       <div class="panel">
@@ -715,21 +714,6 @@ const STATUS_ZH = {
   expired: '过期',
 };
 
-function reviveRulesBoxHtml() {
-  return `
-  <aside class="rules-callout" aria-label="复活卡规则提要">
-    <h3>复活卡规则提要</h3>
-    <ul>
-      <li>仅限<strong>本站出局后</strong>、赛事进行中使用；每站至多一次。使用入口位于<strong>对应赛事页</strong>。</li>
-      <li>须自<strong>出局日之次日</strong>起，至<strong>下一比赛日当日</strong>止完成使用；逾窗或赛事结束后不得复活。</li>
-      <li>卡面载明可用<strong>赛事级别</strong>（该级别及以下）与<strong>最晚轮次</strong>（该轮及更早）。最高可用至四分之一决赛对应日；半决赛、决赛对应日不得使用。</li>
-      <li>使用后由系统于出局当日代选一名「当日获胜、排名最高且未消耗」之球员；成功则该日改判幸存，原消耗池保留。无人可选而出局者不得使用。</li>
-      <li>复活后本站<strong>不再参与奖金分配</strong>。复活前已得积分保留；复活后增量按卡面折扣折算（现行商店卡为百分之八十）。</li>
-      <li>新注册账户不获赠卡，可以虚拟币于商店购入；夺冠等途径另依赛果与活动安排。</li>
-    </ul>
-  </aside>`;
-}
-
 async function fillTournamentRevivePanel(entryId, onDone) {
   const panel = document.getElementById('revive-panel');
   const hint = document.getElementById('revive-hint');
@@ -812,7 +796,6 @@ async function renderBag() {
           <p class="lead">钱包 ${esc(inv.wallet ?? 0)} · 可用复活卡 ${esc(available)} 张 · <a href="#/shop">去商店</a></p>
         </div>
       </div>
-      ${reviveRulesBoxHtml()}
       <div class="panel">
         <h3>复活卡数量</h3>
         <p class="muted" style="margin-top:0">使用请到对应赛事页（出局后）</p>
@@ -883,7 +866,6 @@ async function renderShop() {
           <p class="lead">余额 ${esc(wallet)} 虚拟币 · <a href="#/bag">看物品</a></p>
         </div>
       </div>
-      ${reviveRulesBoxHtml()}
       <div class="panel">
         <p class="muted" style="margin-top:0">${esc(shop.note || '用虚拟币购买复活卡')}</p>
         <div class="revive-grid" style="margin-top:12px">
@@ -960,7 +942,6 @@ async function renderMine() {
           <button class="btn ghost sm" id="logout">退出登录</button>
         </div>
       </div>
-      ${reviveRulesBoxHtml()}
       <div class="panel">
         <h3>我的报名</h3>
         <div class="card-list">
@@ -1038,7 +1019,6 @@ async function renderRules() {
         <p class="lead">规范性全文 · 共 ${esc(sections.length)} 章</p>
       </div>
     </div>
-    ${reviveRulesBoxHtml()}
     <div class="panel rules-doc">
       ${rulesSectionsHtml(sections)}
     </div>`,
