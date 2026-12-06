@@ -13,6 +13,7 @@ from app.core.db import get_db
 from app.core.security import get_current_user
 from app.domain.entry_ops import (
     register_draw_for_tournament,
+    same_week_same_tour_block_reason,
     tournament_accepts_registration,
     tours_in_slot_line,
 )
@@ -80,16 +81,9 @@ def register_tournament(
     if existing_same:
         raise HTTPException(status_code=400, detail="你已报名本站")
 
-    alive = _alive_entries_for_user(db, user.id)
-    for e in alive:
-        other = db.get(Tournament, e.tournament_id)
-        if not other:
-            continue
-        if other.slot_id == tour.slot_id and other.tour == tour.tour:
-            raise HTTPException(
-                status_code=400,
-                detail=f"本时段 {tour.tour} 线已报名「{other.name}」，不可再报同线另一站",
-            )
+    block = same_week_same_tour_block_reason(db, user_id=user.id, tournament=tour)
+    if block:
+        raise HTTPException(status_code=400, detail=block)
 
     line = tours_in_slot_line(db, tour.slot_id, tour.tour)
     specs = [

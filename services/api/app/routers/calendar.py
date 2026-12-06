@@ -231,10 +231,14 @@ def tournament_detail(
     payload = tournament_to_dict(t)
     from datetime import date as _date
 
-    from app.domain.entry_ops import tournament_accepts_registration
+    from app.domain.entry_ops import (
+        same_week_same_tour_block_reason,
+        tournament_accepts_registration,
+    )
 
     can_reg, reg_reason = tournament_accepts_registration(t, today=_date.today())
     already = None
+    line_block = ""
     if user:
         already = db.scalar(
             select(Entry).where(
@@ -243,15 +247,22 @@ def tournament_detail(
                 Entry.status == "alive",
             )
         )
+        if not already:
+            line_block = same_week_same_tour_block_reason(
+                db, user_id=user.id, tournament=t
+            )
     if already:
         payload["canRegister"] = False
         payload["registerBlockedReason"] = "你已报名本站"
+    elif line_block:
+        payload["canRegister"] = False
+        payload["registerBlockedReason"] = line_block
     else:
         payload["canRegister"] = can_reg
         payload["registerBlockedReason"] = "" if can_reg else (reg_reason or "")
     if t.start_date and t.start_date > _date.today():
         payload["earlyRegister"] = True
-        payload["allocateHint"] = "提前报名已开放；正赛/资格赛将在开赛前统一调剂"
+        payload["allocateHint"] = ""
     else:
         payload["earlyRegister"] = False
         payload["allocateHint"] = ""

@@ -43,6 +43,40 @@ def tournament_accepts_registration(tour: Tournament, *, today=None) -> tuple[bo
     return False, "该站当前不可报名"
 
 
+def same_week_same_tour_conflict(
+    db: Session, *, user_id: int, tournament: Tournament
+) -> Optional[Tournament]:
+    """同周（同一 slot）同性别线（ATP/WTA）已有存活报名时，返回已报赛事；否则 None。
+
+    规则：同周同性别只允许一站；ATP 与 WTA 互不占用。
+    """
+    if not tournament or not tournament.slot_id:
+        return None
+    tour_line = (tournament.tour or "").upper()
+    alive = list(
+        db.scalars(select(Entry).where(Entry.user_id == user_id, Entry.status == "alive"))
+    )
+    for e in alive:
+        if e.tournament_id == tournament.id:
+            continue
+        other = db.get(Tournament, e.tournament_id)
+        if not other:
+            continue
+        if other.slot_id == tournament.slot_id and (other.tour or "").upper() == tour_line:
+            return other
+    return None
+
+
+def same_week_same_tour_block_reason(
+    db: Session, *, user_id: int, tournament: Tournament
+) -> str:
+    other = same_week_same_tour_conflict(db, user_id=user_id, tournament=tournament)
+    if not other:
+        return ""
+    line = (tournament.tour or "").upper() or "本"
+    return f"同周{line}只能报名一站，你已报名「{other.name}」"
+
+
 def slot_earliest_start(tours: List[Tournament]):
     dates = [t.start_date for t in tours if t.start_date]
     return min(dates) if dates else None
@@ -388,14 +422,9 @@ def admin_register_user(
     if existing:
         raise ValueError("该用户已报名本站")
 
-    # 同线同时段互斥
-    alive = list(
-        db.scalars(select(Entry).where(Entry.user_id == user_id, Entry.status == "alive"))
-    )
-    for e in alive:
-        other = db.get(Tournament, e.tournament_id)
-        if other and other.slot_id == tour.slot_id and other.tour == tour.tour:
-            raise ValueError(f"本时段 {tour.tour} 线已报名「{other.name}」")
+    block = same_week_same_tour_block_reason(db, user_id=user_id, tournament=tour)
+    if block:
+        raise ValueError(block)
 
     line = tours_in_slot_line(db, tour.slot_id, tour.tour)
     specs = _specs(line)
