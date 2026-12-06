@@ -510,6 +510,7 @@ def materialize_season_events(
     season: int = 2026,
     as_of=None,
     opened_only: bool = False,
+    create_sim_users: bool = False,
 ) -> dict:
     """把 SeasonEvent 物化为 Tournament（默认含未开赛全年站）。"""
     from datetime import date as _date
@@ -570,9 +571,16 @@ def materialize_season_events(
         if n % 20 == 0:
             db.commit()
     db.commit()
-    ensure_sim_users(db, 400, rng=rng)
-    return {"ok": True, "season": season, "materialized": n, "openedOnly": opened_only, "asOf": as_of.isoformat()}
-    return entry, msg
+    if create_sim_users:
+        ensure_sim_users(db, 400, rng=rng)
+    return {
+        "ok": True,
+        "season": season,
+        "materialized": n,
+        "openedOnly": opened_only,
+        "asOf": as_of.isoformat(),
+        "simUsers": bool(create_sim_users),
+    }
 
 
 def list_slots(db: Session) -> List[dict]:

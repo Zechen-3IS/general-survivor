@@ -124,7 +124,12 @@ def list_season_events(
         )
     if dirty:
         db.commit()
-    return out
+    # 未结束在前（开赛日升序）；已结束沉底（完赛日降序）
+    live = [r for r in out if not r.get("finished")]
+    done = [r for r in out if r.get("finished")]
+    live.sort(key=lambda r: (r.get("startDate") or "", r.get("tour") or ""))
+    done.sort(key=lambda r: (r.get("endDate") or "", r.get("startDate") or ""), reverse=True)
+    return live + done
 
 
 def crawl_and_store(

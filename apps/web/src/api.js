@@ -6,7 +6,8 @@ const ENV_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/$/, '');
 function apiBase() {
   if (ENV_BASE) return ENV_BASE;
   if (import.meta.env.DEV) return DEV_PROXY;
-  return 'http://127.0.0.1:8001';
+  // 生产默认同源（ECS 上 Nginx 同时托管网页 + API）
+  return '';
 }
 
 function detailMessage(data, status) {
@@ -204,7 +205,7 @@ export const Api = {
     const q = params.length ? `?${params.join('&')}` : '';
     return withAuth(() => request(`/entries/me/pick-history${q}`));
   },
-  getSeasonCalendar(season = 2026, openedOnly = false) {
+  getSeasonCalendar(season = 2027, openedOnly = false) {
     const q = openedOnly ? 'openedOnly=true' : 'openedOnly=false';
     return withAuth(() => request(`/calendar/season/${season}?${q}`));
   },

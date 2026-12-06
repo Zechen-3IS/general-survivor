@@ -521,6 +521,10 @@ button {
   padding: 0;
 }
 
+.week-block.week-finished {
+  opacity: 0.72;
+}
+
 .week-block h3 {
   margin: 0 0 4px;
   font-size: 1rem;

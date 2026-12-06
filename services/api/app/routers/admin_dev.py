@@ -50,9 +50,10 @@ class CrawlSeasonBody(BaseModel):
 
 
 class MaterializeSeasonBody(BaseModel):
-    season: int = 2026
+    season: int = 2027
     openedOnly: bool = False
     asOf: Optional[str] = None
+    createSimUsers: bool = False
 
 
 class SimSeasonBody(BaseModel):
@@ -128,7 +129,11 @@ def materialize_season_api(
 
     as_of = date_cls.fromisoformat(body.asOf) if body.asOf else date_cls.today()
     return materialize_season_events(
-        db, season=body.season, as_of=as_of, opened_only=body.openedOnly
+        db,
+        season=body.season,
+        as_of=as_of,
+        opened_only=body.openedOnly,
+        create_sim_users=body.createSimUsers,
     )
 
 

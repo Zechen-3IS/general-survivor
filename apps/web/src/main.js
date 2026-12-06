@@ -157,31 +157,42 @@ function isoWeekMeta(d) {
 
 function buildWeekGroups(tournaments, tourFilter) {
   const filtered = (tournaments || []).filter((t) => !tourFilter || t.tour === tourFilter);
-  const map = new Map();
-  filtered.forEach((t) => {
-    const d = parseYmd(t.weekStart) || parseYmd(t.startDate);
-    if (!d) return;
-    const meta = isoWeekMeta(d);
-    if (!map.has(meta.weekKey)) {
-      map.set(meta.weekKey, {
-        weekKey: meta.weekKey,
-        weekLabel: meta.weekLabel,
-        weekStartMs: meta.weekStart.getTime(),
-        events: [],
-      });
-    }
-    map.get(meta.weekKey).events.push(t);
-  });
-  // 时间倒序：最新周在最上面；周内也按开赛日倒序
-  const weeks = Array.from(map.values()).sort((a, b) => b.weekStartMs - a.weekStartMs);
-  weeks.forEach((w) => {
-    w.events.sort((a, b) =>
-      String(b.startDate || b.weekStart || '').localeCompare(
-        String(a.startDate || a.weekStart || ''),
-      ),
+
+  function groupBucket(list, { ascending }) {
+    const map = new Map();
+    list.forEach((t) => {
+      const d = parseYmd(t.weekStart) || parseYmd(t.startDate);
+      if (!d) return;
+      const meta = isoWeekMeta(d);
+      if (!map.has(meta.weekKey)) {
+        map.set(meta.weekKey, {
+          weekKey: meta.weekKey,
+          weekLabel: meta.weekLabel,
+          weekStartMs: meta.weekStart.getTime(),
+          finished: !!t.finished,
+          events: [],
+        });
+      }
+      map.get(meta.weekKey).events.push(t);
+    });
+    const weeks = Array.from(map.values()).sort((a, b) =>
+      ascending ? a.weekStartMs - b.weekStartMs : b.weekStartMs - a.weekStartMs,
     );
-  });
-  return weeks;
+    weeks.forEach((w) => {
+      w.events.sort((a, b) => {
+        const cmp = String(a.startDate || a.weekStart || '').localeCompare(
+          String(b.startDate || b.weekStart || ''),
+        );
+        return ascending ? cmp : -cmp;
+      });
+    });
+    return weeks;
+  }
+
+  // 未结束：时间正序（赛季未开时一月在上）；已结束沉底，按完赛周倒序
+  const live = filtered.filter((t) => !t.finished);
+  const done = filtered.filter((t) => !!t.finished);
+  return [...groupBucket(live, { ascending: true }), ...groupBucket(done, { ascending: false })];
 }
 
 async function renderCalendar(params = {}) {
@@ -189,16 +200,17 @@ async function renderCalendar(params = {}) {
   const tour = (params.tour || 'ATP').toUpperCase();
   app.innerHTML = shell(`<div class="panel"><p class="muted">加载赛历…</p></div>`, '/');
   try {
-    const res = await Api.getSeasonCalendar(2026, false);
+    const res = await Api.getSeasonCalendar(2027, false);
     const data = res.data || {};
     const tournaments = data.tournaments || [];
     const weeks = buildWeekGroups(tournaments, tour);
+    const doneN = tournaments.filter((t) => t.finished).length;
 
     let html = `
       <div class="page-head">
         <div>
-          <h1>赛季赛历</h1>
-          <p class="lead">${esc(data.counts?.total ?? tournaments.length)} 站 · 按时间倒序 · 当前 ${tour}</p>
+          <h1>2027 赛季赛历</h1>
+          <p class="lead">${esc(data.counts?.total ?? tournaments.length)} 站 · 未结束按时间顺序 · 已结束 ${doneN} 站沉底 · ${tour}</p>
         </div>
         <div class="seg" id="cal-tour">
           <button type="button" data-tour="ATP" class="${tour === 'ATP' ? 'active' : ''}">ATP</button>
@@ -211,8 +223,8 @@ async function renderCalendar(params = {}) {
         .map((w) => {
           const list = w.events || [];
           return `
-          <section class="panel week-block">
-            <h3>${esc(w.weekLabel)}</h3>
+          <section class="panel week-block${w.finished || (list[0] && list[0].finished) ? ' week-finished' : ''}">
+            <h3>${esc(w.weekLabel)}${list.some((t) => t.finished) ? ' · 已结束' : ''}</h3>
             <div class="card-list">
               ${list
                 .map((t) => {
@@ -223,7 +235,8 @@ async function renderCalendar(params = {}) {
                   return `
                 <a class="card" href="${href}">
                   <div class="title">${esc(t.nameZh || t.name)} <span class="pill">${esc(t.level)}</span>
-                    ${t.registered ? '<span class="pill">已报</span>' : ''}</div>
+                    ${t.registered ? '<span class="pill">已报</span>' : ''}
+                    ${t.finished ? '<span class="pill">完赛</span>' : ''}</div>
                   <div class="meta">${esc(t.startDate || '')} – ${esc(t.endDate || '')} · ${esc(t.city || '')}</div>
                 </a>`;
                 })
