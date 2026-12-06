@@ -1,3 +1,9 @@
+import imgGs from './assets/revive-cards/revive-gs.png';
+import imgMasters from './assets/revive-cards/revive-masters.png';
+import img500 from './assets/revive-cards/revive-500.png';
+import img250 from './assets/revive-cards/revive-250.png';
+import imgQual from './assets/revive-cards/revive-qual.png';
+
 function isQualRound(maxRound) {
   const lab = String(maxRound || '').trim().toUpperCase();
   if (!lab) return false;
@@ -16,17 +22,32 @@ function cardKind(level, maxRound) {
   return '250';
 }
 
-const BASE = import.meta.env.BASE_URL || '/';
-const CARD_ART = {
-  gs: `${BASE}assets/revive-cards/revive-gs.png`,
-  masters: `${BASE}assets/revive-cards/revive-masters.png`,
-  '500': `${BASE}assets/revive-cards/revive-500.png`,
-  '250': `${BASE}assets/revive-cards/revive-250.png`,
-  qual: `${BASE}assets/revive-cards/revive-qual.png`,
+/** Vite 打包后的带 hash 资源（跟 JS 同源，避免 Pages 子路径 / 缓存踩坑） */
+const CARD_ART_LOCAL = {
+  gs: imgGs,
+  masters: imgMasters,
+  '500': img500,
+  '250': img250,
+  qual: imgQual,
 };
 
+/** 阿里云 API 同源静态图（Pages 打不开图时的备用地址） */
+const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/$/, '');
+const CARD_ART_REMOTE = API_BASE
+  ? {
+      gs: `${API_BASE}/assets/revive-cards/revive-gs.png`,
+      masters: `${API_BASE}/assets/revive-cards/revive-masters.png`,
+      '500': `${API_BASE}/assets/revive-cards/revive-500.png`,
+      '250': `${API_BASE}/assets/revive-cards/revive-250.png`,
+      qual: `${API_BASE}/assets/revive-cards/revive-qual.png`,
+    }
+  : null;
+
 export function imageOf(level, maxRound) {
-  return CARD_ART[cardKind(level, maxRound)] || CARD_ART['250'];
+  const kind = cardKind(level, maxRound);
+  // Pages 上优先走阿里云，国内更稳；本地/同源构建用 Vite 资源
+  if (CARD_ART_REMOTE) return CARD_ART_REMOTE[kind] || CARD_ART_REMOTE['250'];
+  return CARD_ART_LOCAL[kind] || CARD_ART_LOCAL['250'];
 }
 
 export function titleOf(level, maxRound) {
@@ -51,18 +72,11 @@ export function accentOf(level, maxRound) {
   }[tier];
 }
 
-/** 把后端给的 /assets/... 接到当前站点 BASE（Pages 子路径也能显示）。 */
+/** 一律用前端卡面表，忽略后端 /assets/...（在 GitHub Pages 上会指错根路径） */
 export function resolveCardImage(card) {
   const level = card?.level;
   const maxRound = card?.maxRound || card?.max_round || 'QF';
-  const computed = imageOf(level, maxRound);
-  const raw = String(card?.imageUrl || card?.icon || '').trim();
-  if (!raw) return computed;
-  if (/^https?:\/\//i.test(raw)) return raw;
-  // /assets/revive-cards/... → ${BASE}assets/revive-cards/...
-  const path = raw.replace(/^\//, '');
-  if (path.startsWith('assets/revive-cards/')) return `${BASE}${path}`;
-  return computed;
+  return imageOf(level, maxRound);
 }
 
 export function enrichCard(card) {

@@ -717,7 +717,7 @@ const STATUS_ZH = {
 function reviveCardLegendHtml() {
   const items = cardLegendItems();
   return `
-  <div class="panel">
+  <div class="panel" id="revive-legend">
     <h3 style="margin-top:0">复活卡图例</h3>
     <p class="muted" style="margin-top:0">五种卡面如下；级别向下兼容，资格赛卡仅用于资格赛轮次。</p>
     <div class="revive-grid" style="margin-top:12px">
@@ -725,7 +725,7 @@ function reviveCardLegendHtml() {
         .map(
           (c) => `
         <div class="revive-card">
-          <img src="${esc(c.imageUrl)}" alt="${esc(c.title)}" />
+          <img src="${esc(c.imageUrl)}" alt="${esc(c.title)}" loading="eager" decoding="async" />
           <div class="body">
             <div class="title">${esc(c.title)}</div>
             <div class="meta">级别 ${esc(c.level)} · 至 ${esc(c.maxRound)}</div>
@@ -875,7 +875,25 @@ async function renderBag() {
 }
 
 async function renderShop() {
-  if (!requireAuth('/shop')) return;
+  // 图例未登录也可看，避免刷新丢登录后整页跳登录、以为「没图」
+  if (!getToken()) {
+    app.innerHTML = shell(
+      `
+      <div class="page-head">
+        <div>
+          <h1>商店</h1>
+          <p class="lead">浏览卡面无需登录 · <a href="#/login?next=${encodeURIComponent('/shop')}">登录后购买</a></p>
+        </div>
+      </div>
+      ${reviveCardLegendHtml()}
+      <div class="panel">
+        <p class="muted" style="margin-top:0">登录后可用虚拟币购买对应级别复活卡。</p>
+        <p><a class="btn" href="#/login?next=${encodeURIComponent('/shop')}">去登录</a></p>
+      </div>`,
+      '/shop',
+    );
+    return;
+  }
   app.innerHTML = shell(`<div class="panel"><p class="muted">加载商店…</p></div>`, '/shop');
   try {
     const shopRes = await Api.getReviveShop();
@@ -899,7 +917,7 @@ async function renderShop() {
               .map(
                 (s) => `
             <button class="revive-card" data-sku="${esc(s.skuId || s.id)}" ${s.affordable === false ? 'data-poor="1"' : ''}>
-              <img src="${esc(s.imageUrl)}" alt="${esc(s.title || '')}" />
+              <img src="${esc(s.imageUrl)}" alt="${esc(s.title || '')}" loading="eager" decoding="async" />
               <div class="body">
                 <div class="title">${esc(s.title || s.name || s.label)}</div>
                 <div class="meta">${esc(s.price ?? '—')} 币${s.affordable === false ? ' · 余额不足' : ''}</div>
@@ -933,7 +951,9 @@ async function renderShop() {
     });
   } catch (err) {
     app.innerHTML = shell(
-      `<div class="panel"><p class="error">${esc(err.message)}</p></div>`,
+      `
+      ${reviveCardLegendHtml()}
+      <div class="panel"><p class="error">${esc(err.message)}</p></div>`,
       '/shop',
     );
   }
