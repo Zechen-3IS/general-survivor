@@ -138,7 +138,7 @@ def on_startup() -> None:
         cleanup_demo_tournament(db)
         ensure_toronto_matches(db)
         ensure_washington_500(db)
-        ensure_demo_user(db)  # 确保开发账号为 admin
+        # 不在启动时自动创建演示账号；管理台登录时再 ensure_demo_user
     finally:
         db.close()
     try:
