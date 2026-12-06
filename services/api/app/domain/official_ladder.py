@@ -2,7 +2,7 @@
 
 规则对应：
 - 玩家在第 t 日幸存 → 结算 S_t；当日奖池为 P_t（幸存玩家均分）。
-- S / P 取自丘网签表 PAP：晋级到该结果轮次的官方积分与奖金。
+- S 取自丘网签表 PAP 官方积分；P 取自官方奖金（美元）÷100 后四舍五入，作为虚拟币。
 - 比赛日「打的是 R」时，幸存 = 赢下该轮 → 取下一档结果（打 F 幸存 → W）。
 - 同一轮跨多日时，在上一档与本档之间线性插值，再向下取整，保证整数且严格递增。
 """
@@ -149,6 +149,15 @@ def _floor_int(v: float) -> float:
     return float(math.floor(float(v)))
 
 
+GAME_PRIZE_DIVISOR = 100.0
+
+
+def to_game_prize(usd: float) -> float:
+    """真实奖金（美元）→ 虚拟币：÷100 后四舍五入（正数 half-up）。"""
+    x = max(0.0, float(usd or 0.0)) / GAME_PRIZE_DIVISOR
+    return float(math.floor(x + 0.5))
+
+
 def _ensure_strict_increase(vals: List[float], *, step: float = 1.0) -> List[float]:
     """保证严格递增的整数序列（插值撞车或官方同档时 +step）。"""
     if not vals:
@@ -235,10 +244,10 @@ def build_day_ladder(
         if not target:
             continue
         base_pts = float(baseline.points) if baseline else 0.0
-        base_prize = float(baseline.prize) if baseline else 0.0
+        base_prize = to_game_prize(float(baseline.prize) if baseline else 0.0)
         # 若目标不高于基线（极少见），略抬高目标以保持可插值
         tgt_pts = float(target.points)
-        tgt_prize = float(target.prize)
+        tgt_prize = to_game_prize(float(target.prize))
         if tgt_pts <= base_pts:
             tgt_pts = base_pts + max(1.0, base_pts * 0.05)
         if tgt_prize <= base_prize:

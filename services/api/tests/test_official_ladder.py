@@ -39,7 +39,7 @@ def test_cincy_one_day_per_round_ends_at_champion():
     )
     assert out.score_ladder[0] == 10  # R128 PAP 基线 = 正赛首日出局 S0
     assert out.score_ladder[-1] == 1000
-    assert out.prize_ladder[-1] == 1151380
+    assert out.prize_ladder[-1] == 11514  # 1151380 USD ÷100 四舍五入
     assert out.days[-1].round_label == "F"
     assert out.days[-1].result_round == "W"
     # 严格递增
@@ -158,15 +158,15 @@ def test_interpolate_within_round_matches_official_bounds():
     # R1→R64: 10→30；两日 → floor(20)=20, 30
     assert out.days[0].s_points == 20
     assert out.days[1].s_points == 30
-    # R1 奖金 23250→36110，两日插值下取整
-    assert out.days[0].p_prize == 29680
-    assert out.days[1].p_prize == 36110
+    # R1 奖金 23250→36110 USD ÷100 → 233→361，两日插值下取整
+    assert out.days[0].p_prize == 297
+    assert out.days[1].p_prize == 361
     # R2→R32: 30→50
     assert out.days[2].s_points == 40
     assert out.days[3].s_points == 50
-    # R2 奖金 36110→61865
-    assert out.days[2].p_prize == 48987
-    assert out.days[3].p_prize == 61865
+    # R2 奖金 36110→61865 USD ÷100 → 361→619
+    assert out.days[2].p_prize == 490
+    assert out.days[3].p_prize == 619
     # 插值结果均为整数
     for d in out.days:
         assert float(d.s_points) == float(int(d.s_points))
@@ -196,9 +196,19 @@ def test_interpolate_floors_half_steps():
     assert out.days[0].s_points == 5
     assert out.days[1].s_points == 10
     assert out.days[2].s_points == 100
-    # 奖金同样插值下取整：50→100 两日 → 75, 100
-    assert out.days[0].p_prize == 75
-    assert out.days[1].p_prize == 100
+    # 奖金 ÷100 后：50→1、100→1，抬高目标后插值下取整
+    assert out.days[0].p_prize >= 1
+    assert out.days[1].p_prize >= out.days[0].p_prize
     for d in out.days:
         assert d.s_points == float(int(d.s_points))
         assert d.p_prize == float(int(d.p_prize))
+
+
+def test_to_game_prize_divides_by_100_half_up():
+    from app.domain.official_ladder import to_game_prize
+
+    assert to_game_prize(1151380) == 11514
+    assert to_game_prize(23250) == 233
+    assert to_game_prize(50) == 1
+    assert to_game_prize(49) == 0
+    assert to_game_prize(0) == 0

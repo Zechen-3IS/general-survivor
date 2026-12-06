@@ -50,9 +50,50 @@ def scrub_meta_player_copy(db: Session) -> None:
         db.commit()
 
 
+def scrub_usd_prize_ladders(db: Session, *, usd_hint: float = 50000.0) -> None:
+    """把仍按美元量级存储的奖池一次性 ÷100 四舍五入为虚拟币。
+
+    判定：prize_ladder 或任一日 p_prize 的最大值 ≥ usd_hint 时视为未换算。
+    示意档（LEVEL_PROFILE）量级远小于此阈值，不会被误伤。
+    """
+    import json
+    import math
+
+    from app.models import TournamentDay
+
+    def scale(v: float) -> float:
+        return float(math.floor(max(0.0, float(v or 0.0)) / 100.0 + 0.5))
+
+    dirty = False
+    for t in db.scalars(select(Tournament)).all():
+        try:
+            ladder = json.loads(t.prize_ladder_json or "[]")
+        except Exception:
+            ladder = []
+        days = list(
+            db.scalars(select(TournamentDay).where(TournamentDay.tournament_id == t.id))
+        )
+        day_vals = [float(d.p_prize or 0) for d in days]
+        peak = 0.0
+        if ladder:
+            peak = max(peak, max(float(x or 0) for x in ladder))
+        if day_vals:
+            peak = max(peak, max(day_vals))
+        if peak < usd_hint:
+            continue
+        if ladder:
+            t.prize_ladder_json = json.dumps([scale(x) for x in ladder])
+        for d in days:
+            d.p_prize = scale(float(d.p_prize or 0))
+        dirty = True
+    if dirty:
+        db.commit()
+
+
 def cleanup_demo_tournament(db: Session) -> None:
     """移除早期 Seed 里的「示例 250 站」（若仍存在）。"""
     scrub_meta_player_copy(db)
+    scrub_usd_prize_ladders(db)
     exists = db.get(Tournament, DEMO_TOURNAMENT_ID)
     if not exists:
         sync_slot_copy(db)
