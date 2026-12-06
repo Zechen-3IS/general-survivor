@@ -430,8 +430,7 @@ async function renderTournament(params) {
                  <button class="btn danger" id="withdraw">退赛</button>
                </div>`
             : canRegister
-              ? `<label class="row" style="margin:0 0 12px"><input type="checkbox" id="reassign" checked /> 服从调剂</label>
-                 <button class="btn" id="register">报名本站</button>`
+              ? `<button class="btn" id="register">报名</button>`
               : tourRes.ok
                 ? `<p class="muted">${esc(t.registerBlockedReason || '当前不可报名')}</p>`
                 : ''
@@ -457,15 +456,8 @@ async function renderTournament(params) {
       '/',
     );
 
-    document.getElementById('register')?.addEventListener('click', async () => {
-      const accept = document.getElementById('reassign')?.checked !== false;
-      try {
-        const r = await Api.registerTournament(id, accept);
-        toast((r.data && r.data.message) || '报名成功');
-        renderTournament(params);
-      } catch (err) {
-        toast(err.message || '报名失败');
-      }
+    document.getElementById('register')?.addEventListener('click', () => {
+      openRegisterModal(id, () => renderTournament(params));
     });
     document.getElementById('withdraw')?.addEventListener('click', async () => {
       if (!confirm('确认退出本站报名？')) return;
@@ -741,6 +733,48 @@ function openModal({ title, bodyHtml, actions = [] }) {
     });
   });
   return root;
+}
+
+function openRegisterModal(tournamentId, onDone) {
+  openModal({
+    title: '确认报名',
+    bodyHtml: '<p style="margin:0">是否服从调剂？</p>',
+    actions: [
+      {
+        id: 'no',
+        label: '否',
+        ghost: true,
+        onClick: async (btn) => {
+          btn.disabled = true;
+          try {
+            const r = await Api.registerTournament(tournamentId, false);
+            toast((r.data && r.data.message) || '报名成功');
+            closeModal();
+            onDone?.();
+          } catch (err) {
+            toast(err.message || '报名失败');
+            btn.disabled = false;
+          }
+        },
+      },
+      {
+        id: 'yes',
+        label: '是',
+        onClick: async (btn) => {
+          btn.disabled = true;
+          try {
+            const r = await Api.registerTournament(tournamentId, true);
+            toast((r.data && r.data.message) || '报名成功');
+            closeModal();
+            onDone?.();
+          } catch (err) {
+            toast(err.message || '报名失败');
+            btn.disabled = false;
+          }
+        },
+      },
+    ],
+  });
 }
 
 function openShopBuyModal(sku, wallet, { requireLogin = false } = {}) {
