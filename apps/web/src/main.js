@@ -442,6 +442,11 @@ async function renderTournament(params) {
                 : ''
         }
       </div>
+      <div class="panel" id="revive-panel" hidden>
+        <h3 style="margin-top:0">使用复活卡</h3>
+        <p class="muted" id="revive-hint" style="margin-top:0">加载复活资格…</p>
+        <div class="revive-grid" id="revive-cards"></div>
+      </div>
       <div class="panel">
         <div class="row" style="justify-content:space-between;margin-bottom:8px">
           <h3 style="margin:0">模拟选人榜</h3>
@@ -478,6 +483,10 @@ async function renderTournament(params) {
         toast(err.message || '操作失败');
       }
     });
+
+    if (entry && entry.id && entry.status === 'eliminated') {
+      fillTournamentRevivePanel(entry.id, () => renderTournament(params));
+    }
   } catch (err) {
     app.innerHTML = shell(
       `<div class="panel"><p class="error">${esc(err.message)}</p></div>`,
@@ -705,6 +714,71 @@ const STATUS_ZH = {
   expired: '过期',
 };
 
+async function fillTournamentRevivePanel(entryId, onDone) {
+  const panel = document.getElementById('revive-panel');
+  const hint = document.getElementById('revive-hint');
+  const grid = document.getElementById('revive-cards');
+  if (!panel || !hint || !grid) return;
+  panel.hidden = false;
+  try {
+    const [eligRes, invRes] = await Promise.all([
+      Api.getReviveEligibility(entryId),
+      Api.getInventory(),
+    ]);
+    const elig = eligRes.data || {};
+    const invCards = inventoryCards(invRes.data || {}).filter((c) => c.status === 'available');
+    const list = enrichCards(elig.usableCards || []).length
+      ? enrichCards(elig.usableCards || [])
+      : invCards;
+    if (!elig.ok) {
+      hint.textContent = elig.reason || '当前不可使用复活卡';
+      if ((elig.reason || '').includes('无可用复活卡') || !list.length) {
+        hint.innerHTML = `${esc(elig.reason || '当前不可使用复活卡')} · <a href="#/shop">去商店</a>`;
+      }
+      grid.innerHTML = '';
+      return;
+    }
+    if (!list.length) {
+      hint.innerHTML = '暂无可用复活卡，可先去 <a href="#/shop">商店</a> 购买';
+      grid.innerHTML = '';
+      return;
+    }
+    const auto = elig.autoPick;
+    hint.textContent = auto
+      ? `可复活 · 代选 ${auto.playerName || ''} · 选一张卡使用`
+      : '选择一张复活卡用于本站';
+    grid.innerHTML = list
+      .map(
+        (c) => `
+      <div class="revive-card">
+        <img src="${esc(c.imageUrl)}" alt="" />
+        <div class="body">
+          <div class="title">${esc(c.title || c.label || '复活卡')}</div>
+          <div class="meta">${esc(c.maxRound || 'QF')} · Lv.${esc(c.level || '')}</div>
+          <button class="btn sm" style="margin-top:8px" data-use-card="${esc(c.id)}">对本站使用</button>
+        </div>
+      </div>`,
+      )
+      .join('');
+    grid.querySelectorAll('[data-use-card]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const cardId = btn.getAttribute('data-use-card');
+        if (!confirm('确认对本站使用这张复活卡？')) return;
+        try {
+          await Api.useRevive(entryId, cardId);
+          toast('复活成功');
+          onDone?.();
+        } catch (err) {
+          toast(err.message || '复活失败');
+        }
+      });
+    });
+  } catch (err) {
+    hint.textContent = err.message || '复活信息加载失败';
+    grid.innerHTML = '';
+  }
+}
+
 async function renderBag() {
   if (!requireAuth('/bag')) return;
   app.innerHTML = shell(`<div class="panel"><p class="muted">加载物品…</p></div>`, '/bag');
@@ -724,6 +798,7 @@ async function renderBag() {
       </div>
       <div class="panel">
         <h3>复活卡数量</h3>
+        <p class="muted" style="margin-top:0">使用请到对应赛事页（出局后）</p>
         <div class="card-list">
           ${
             groups.length
@@ -757,11 +832,6 @@ async function renderBag() {
               <div class="body">
                 <div class="title">${esc(c.title)}</div>
                 <div class="meta">${esc(STATUS_ZH[c.status] || c.status || '—')} · ${esc(c.maxRound || 'QF')}</div>
-                ${
-                  c.status === 'available'
-                    ? `<button class="btn sm" style="margin-top:8px" data-use-card="${esc(c.id)}">使用</button>`
-                    : ''
-                }
               </div>
             </div>`,
                   )
@@ -772,46 +842,6 @@ async function renderBag() {
       </div>`,
       '/bag',
     );
-
-    let eliminated = [];
-    try {
-      const mineRes = await Api.getMine();
-      eliminated = []
-        .concat(mineRes.data?.entries || [])
-        .concat(mineRes.data?.eliminatedEntries || [])
-        .filter((e) => e.status === 'eliminated');
-    } catch {
-      /* ignore */
-    }
-
-    app.querySelectorAll('[data-use-card]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const cardId = btn.getAttribute('data-use-card');
-        let entryId = '';
-        for (const e of eliminated) {
-          try {
-            const elig = await Api.getReviveEligibility(e.id);
-            if (elig.data?.eligible) {
-              entryId = e.id;
-              break;
-            }
-          } catch {
-            /* ignore */
-          }
-        }
-        if (!entryId) {
-          toast('当前没有可复活的出局报名');
-          return;
-        }
-        try {
-          await Api.useRevive(entryId, cardId);
-          toast('复活成功');
-          renderBag();
-        } catch (err) {
-          toast(err.message || '复活失败');
-        }
-      });
-    });
   } catch (err) {
     app.innerHTML = shell(
       `<div class="panel"><p class="error">${esc(err.message)}</p></div>`,

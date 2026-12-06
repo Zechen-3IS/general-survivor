@@ -81,29 +81,9 @@ def grant_revive_card(
 
 
 def ensure_starter_inventory(db: Session, user: User) -> None:
-    """开发账号：钱包 + 一张大师赛复活卡。"""
-    changed = False
+    """规范化钱包字段；新用户不送复活卡。"""
     if user.wallet is None:
         user.wallet = 0
-        changed = True
-    # 仅当完全没有卡时发一张 starter
-    n = db.scalar(select(ReviveCard.id).where(ReviveCard.user_id == user.id).limit(1))
-    if not n:
-        db.add(
-            ReviveCard(
-                id=f"rc-starter-{user.id}",
-                user_id=user.id,
-                level=1000,
-                max_round="QF",
-                eta=REVIVE_ETA,
-                label=card_label(1000, "QF"),
-                status="available",
-            )
-        )
-        if (user.wallet or 0) < 500:
-            user.wallet = 500.0
-        changed = True
-    if changed:
         db.commit()
 
 
