@@ -54,8 +54,18 @@ def _validate_web_credentials(nickname: str, password: str) -> tuple[str, str]:
             status_code=400,
             detail="昵称须为 2–32 位字母数字或中文",
         )
-    if len(code) < 4 or len(code) > 16 or "\n" in code or "\r" in code:
-        raise HTTPException(status_code=400, detail="密码须为 4–16 位")
+    if (
+        len(code) < 8
+        or len(code) > 16
+        or "\n" in code
+        or "\r" in code
+        or not re.search(r"[A-Za-z]", code)
+        or not re.search(r"\d", code)
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="密码须为 8–16 位，且同时包含字母和数字",
+        )
     return nick, code
 
 

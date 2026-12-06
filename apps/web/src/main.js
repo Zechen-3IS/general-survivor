@@ -91,8 +91,8 @@ function renderLogin(params) {
           <input name="nickname" autocomplete="username" maxlength="32" required />
         </div>
         <div class="field">
-          <label>密码（4–16 位）</label>
-          <input name="password" type="password" autocomplete="${mode === 'register' ? 'new-password' : 'current-password'}" maxlength="16" required />
+          <label>密码（8–16 位，字母+数字）</label>
+          <input name="password" type="password" autocomplete="${mode === 'register' ? 'new-password' : 'current-password'}" minlength="8" maxlength="16" pattern="(?=.*[A-Za-z])(?=.*\\d).{8,16}" title="8–16 位，须同时包含字母和数字" required />
         </div>
         <p class="error" id="auth-error" hidden></p>
         <button class="btn" type="submit">${mode === 'register' ? '注册并进入' : '登录'}</button>
