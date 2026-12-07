@@ -5,11 +5,11 @@ const { enrichCards } = require('../../utils/reviveCard');
 const PICK_STORAGE_KEY = 'survivor_mock_pick_v1';
 
 const SHOP_CATALOG = [
-  { id: 'sku-qual-q2', level: 250, maxRound: 'Q2', price: 60 },
-  { id: 'sku-250-qf', level: 250, maxRound: 'QF', price: 80 },
-  { id: 'sku-500-qf', level: 500, maxRound: 'QF', price: 150 },
-  { id: 'sku-1000-qf', level: 1000, maxRound: 'QF', price: 280 },
-  { id: 'sku-gs-qf', level: 2000, maxRound: 'QF', price: 420 }
+  { id: 'sku-qual-q2', level: 250, maxRound: 'Q2', price: 5000 },
+  { id: 'sku-250-qf', level: 250, maxRound: 'QF', price: 10000 },
+  { id: 'sku-500-qf', level: 500, maxRound: 'QF', price: 20000 },
+  { id: 'sku-1000-qf', level: 1000, maxRound: 'QF', price: 50000 },
+  { id: 'sku-gs-qf', level: 2000, maxRound: 'QF', price: 100000 }
 ];
 
 function ok(payload) {

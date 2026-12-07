@@ -17,31 +17,31 @@ SHOP_SKUS: List[Dict[str, Any]] = [
         "id": "sku-qual-q2",
         "level": 250,
         "maxRound": "Q2",
-        "price": 60,
+        "price": 5000,
     },
     {
         "id": "sku-250-qf",
         "level": 250,
         "maxRound": "QF",
-        "price": 80,
+        "price": 10000,
     },
     {
         "id": "sku-500-qf",
         "level": 500,
         "maxRound": "QF",
-        "price": 150,
+        "price": 20000,
     },
     {
         "id": "sku-1000-qf",
         "level": 1000,
         "maxRound": "QF",
-        "price": 280,
+        "price": 50000,
     },
     {
         "id": "sku-gs-qf",
         "level": 2000,
         "maxRound": "QF",
-        "price": 420,
+        "price": 100000,
     },
 ]
 
