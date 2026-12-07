@@ -45,9 +45,8 @@ const CARD_ART_REMOTE = API_BASE
 
 export function imageOf(level, maxRound) {
   const kind = cardKind(level, maxRound);
-  // Pages 上优先走阿里云，国内更稳；本地/同源构建用 Vite 资源
-  if (CARD_ART_REMOTE) return CARD_ART_REMOTE[kind] || CARD_ART_REMOTE['250'];
-  return CARD_ART_LOCAL[kind] || CARD_ART_LOCAL['250'];
+  // 优先用 Vite 打包进 Pages 的图（同源、带 hash）；阿里云仅作备用 URL
+  return CARD_ART_LOCAL[kind] || CARD_ART_REMOTE?.[kind] || CARD_ART_LOCAL['250'];
 }
 
 export function titleOf(level, maxRound) {
