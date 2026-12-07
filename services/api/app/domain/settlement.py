@@ -356,6 +356,7 @@ def _day_players_all_consumed(db: Session, entry: Entry, day_index: int) -> bool
 def _advance_survived_entry(db: Session, entry: Entry, settle_day: int) -> Optional[int]:
     """已幸存当日但仍停在该日时，推进到下一比赛日。"""
     from app.domain.match_schedule import next_day_index_for_draw
+    from app.domain.revive import grant_champion_revive_card
 
     next_day = next_day_index_for_draw(
         db,
@@ -363,7 +364,12 @@ def _advance_survived_entry(db: Session, entry: Entry, settle_day: int) -> Optio
         int(settle_day),
         draw=entry.draw or "main",
     )
-    if next_day is None or int(entry.day_index or 0) != int(settle_day):
+    if next_day is None:
+        # 无后续比赛日：视为本站夺冠，发放同级别复活卡（不计购买限额）
+        if int(entry.day_index or 0) == int(settle_day):
+            grant_champion_revive_card(db, entry)
+        return None
+    if int(entry.day_index or 0) != int(settle_day):
         return None
     is_q = _day_is_qual(db, entry.tournament_id, settle_day)
     if is_q and not _day_is_qual(db, entry.tournament_id, int(next_day)):

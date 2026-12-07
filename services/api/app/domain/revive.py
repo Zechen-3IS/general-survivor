@@ -63,8 +63,12 @@ def grant_revive_card(
     level: int = 1000,
     max_round: str = "QF",
     eta: float = REVIVE_ETA,
+    origin: str = "other",
+    origin_ref: Optional[str] = None,
+    commit: bool = True,
 ) -> ReviveCard:
     eta = REVIVE_ETA
+    now = int(time.time() * 1000)
     card = ReviveCard(
         id=f"rc-{uuid.uuid4().hex[:10]}",
         user_id=user_id,
@@ -73,11 +77,58 @@ def grant_revive_card(
         eta=eta,
         label=card_label(level, max_round, eta),
         status="available",
+        origin=(origin or "other"),
+        origin_ref=origin_ref,
+        created_at_ms=now,
     )
     db.add(card)
-    db.commit()
-    db.refresh(card)
+    if commit:
+        db.commit()
+        db.refresh(card)
+    else:
+        db.flush()
     return card
+
+
+def tour_level_to_card_level(level: str) -> int:
+    """局内赛事 level 字符串 → 复活卡级别数字。"""
+    raw = (level or "").strip().upper()
+    if "GS" in raw or "GRAND" in raw or "SLAM" in raw:
+        return 2000
+    n = parse_tour_level(level)
+    if n >= 2000:
+        return 2000
+    if n >= 1000:
+        return 1000
+    if n >= 500:
+        return 500
+    return 250
+
+
+def grant_champion_revive_card(db: Session, entry: Entry) -> Optional[ReviveCard]:
+    """单站夺冠（走完最后比赛日）发放同级别 QF 卡；不计入商店年度购买限额。"""
+    if not entry or not entry.user_id:
+        return None
+    exists = db.scalar(
+        select(ReviveCard.id).where(
+            ReviveCard.user_id == entry.user_id,
+            ReviveCard.origin == "champion",
+            ReviveCard.origin_ref == entry.id,
+        )
+    )
+    if exists:
+        return None
+    tour = db.get(Tournament, entry.tournament_id)
+    level = tour_level_to_card_level(tour.level if tour else "")
+    return grant_revive_card(
+        db,
+        entry.user_id,
+        level=level,
+        max_round="QF",
+        origin="champion",
+        origin_ref=entry.id,
+        commit=False,
+    )
 
 
 def ensure_starter_inventory(db: Session, user: User) -> None:

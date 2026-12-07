@@ -848,6 +848,7 @@ function openShopBuyModal(sku, wallet, { requireLogin = false } = {}) {
   const title = sku.title || sku.name || sku.label || '复活卡';
   const price = Number(sku.price ?? 0);
   const bal = Number(wallet ?? 0);
+  const quotaLine = shopQuotaText(sku);
   openModal({
     title: '购买复活卡',
     bodyHtml: `
@@ -857,6 +858,7 @@ function openShopBuyModal(sku, wallet, { requireLogin = false } = {}) {
           <div class="title">${esc(title)}</div>
           <div class="meta">价格 ${esc(price)} 虚拟币</div>
           <div class="meta">当前余额 ${esc(bal)} 虚拟币</div>
+          ${quotaLine ? `<div class="meta">${esc(quotaLine)}</div>` : ''}
         </div>
       </div>`,
     actions: [
@@ -873,6 +875,13 @@ function openShopBuyModal(sku, wallet, { requireLogin = false } = {}) {
           if (requireLogin || !getToken()) {
             closeModal();
             go(`/login?next=${encodeURIComponent('/shop')}`);
+            return;
+          }
+          if (sku.soldOut || Number(sku.annualRemaining ?? 1) <= 0) {
+            openAlert({
+              title: '本年已买满',
+              message: `「${title}」本年度购买次数已用完（上限 ${sku.annualLimit ?? '—'} 张）。夺冠发放不计入购买次数。`,
+            });
             return;
           }
           if (bal < price) {
@@ -893,8 +902,13 @@ function openShopBuyModal(sku, wallet, { requireLogin = false } = {}) {
             renderShop();
           } catch (err) {
             const msg = err.message || '购买失败';
+            const titleMap = msg.includes('虚拟币不足')
+              ? '虚拟币不足'
+              : msg.includes('购买次数') || msg.includes('已用完')
+                ? '本年已买满'
+                : '购买失败';
             openAlert({
-              title: msg.includes('虚拟币不足') ? '虚拟币不足' : '购买失败',
+              title: titleMap,
               message: msg,
             });
           }
@@ -1040,14 +1054,29 @@ async function renderBag() {
 }
 
 const GUEST_SHOP_SKUS = [
-  { id: 'sku-qual-q2', level: 250, maxRound: 'Q2', price: 5000 },
-  { id: 'sku-250-qf', level: 250, maxRound: 'QF', price: 10000 },
-  { id: 'sku-500-qf', level: 500, maxRound: 'QF', price: 20000 },
-  { id: 'sku-1000-qf', level: 1000, maxRound: 'QF', price: 50000 },
-  { id: 'sku-gs-qf', level: 2000, maxRound: 'QF', price: 100000 },
-].map((s) => enrichCard({ ...s, skuId: s.id }));
+  { id: 'sku-qual-q2', level: 250, maxRound: 'Q2', price: 5000, annualLimit: 2 },
+  { id: 'sku-250-qf', level: 250, maxRound: 'QF', price: 10000, annualLimit: 2 },
+  { id: 'sku-500-qf', level: 500, maxRound: 'QF', price: 20000, annualLimit: 2 },
+  { id: 'sku-1000-qf', level: 1000, maxRound: 'QF', price: 50000, annualLimit: 2 },
+  { id: 'sku-gs-qf', level: 2000, maxRound: 'QF', price: 100000, annualLimit: 1 },
+].map((s) =>
+  enrichCard({
+    ...s,
+    skuId: s.id,
+    annualRemaining: s.annualLimit,
+    annualPurchased: 0,
+  }),
+);
 
-function paintShopGrid(skus, wallet, { guest = false } = {}) {
+function shopQuotaText(sku) {
+  const limit = Number(sku.annualLimit ?? 0);
+  if (!limit) return '';
+  if (sku.annualRemaining == null) return `每年可买 ${limit} 张`;
+  const left = Number(sku.annualRemaining);
+  return left > 0 ? `本年还可买 ${left}/${limit}` : `本年已买满 ${limit} 张`;
+}
+
+function paintShopGrid(skus, wallet, { guest = false, note = '' } = {}) {
   app.innerHTML = shell(
     `
     <div class="page-head">
@@ -1058,6 +1087,7 @@ function paintShopGrid(skus, wallet, { guest = false } = {}) {
             ? `<a href="#/login?next=${encodeURIComponent('/shop')}">登录后购买</a>`
             : `余额 ${esc(wallet)} 虚拟币 · <a href="#/bag">看物品</a>`
         }</p>
+        ${note ? `<p class="muted" style="margin:8px 0 0">${esc(note)}</p>` : ''}
       </div>
     </div>
     <div class="panel">
@@ -1066,11 +1096,14 @@ function paintShopGrid(skus, wallet, { guest = false } = {}) {
           skus
             .map(
               (s, i) => `
-          <button type="button" class="revive-card" data-shop-idx="${i}">
+          <button type="button" class="revive-card" data-shop-idx="${i}" ${
+            s.soldOut ? 'disabled style="opacity:.55"' : ''
+          }>
             <img src="${esc(s.imageUrl)}" alt="${esc(s.title || '')}" loading="eager" decoding="async" />
             <div class="body">
               <div class="title">${esc(s.title || s.name || s.label)}</div>
               <div class="meta">${esc(s.price ?? '—')} 币</div>
+              <div class="meta">${esc(shopQuotaText(s))}</div>
             </div>
           </button>`,
             )
@@ -1100,7 +1133,12 @@ async function renderShop() {
     const shopRes = await Api.getReviveShop();
     const shop = shopRes.data || {};
     const skus = enrichCards(shop.items || shop.skus || []);
-    paintShopGrid(skus, shop.wallet ?? 0, { guest: false });
+    paintShopGrid(skus, shop.wallet ?? 0, {
+      guest: false,
+      note:
+        shop.note ||
+        '每年购买上限：大满贯 1 张；大师赛 / 500 / 250 / 资格赛各 2 张。夺冠发放不计入。',
+    });
   } catch (err) {
     app.innerHTML = shell(
       `<div class="panel"><p class="error">${esc(err.message)}</p></div>`,

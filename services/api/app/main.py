@@ -48,6 +48,12 @@ _ADMIN_CANDIDATES = [
 ]
 _ADMIN_UI = next((p for p in _ADMIN_CANDIDATES if p.is_dir()), None)
 if _ADMIN_UI is not None:
+    # 对外不宣传的管理台路径；/admin-ui 仅作兼容
+    app.mount(
+        "/gs-ops",
+        StaticFiles(directory=str(_ADMIN_UI), html=True),
+        name="gs-ops",
+    )
     app.mount(
         "/admin-ui",
         StaticFiles(directory=str(_ADMIN_UI), html=True),
@@ -113,6 +119,30 @@ def _ensure_sqlite_columns() -> None:
             conn.execute(
                 text("ALTER TABLE season_events ADD COLUMN name_zh VARCHAR(64) DEFAULT ''")
             )
+
+        slot_cols = [
+            r[1] for r in conn.execute(text("PRAGMA table_info(calendar_slots)")).fetchall()
+        ]
+        if slot_cols and "registration_closed" not in slot_cols:
+            conn.execute(
+                text(
+                    "ALTER TABLE calendar_slots ADD COLUMN registration_closed "
+                    "BOOLEAN DEFAULT 0"
+                )
+            )
+
+        card_cols = [
+            r[1] for r in conn.execute(text("PRAGMA table_info(revive_cards)")).fetchall()
+        ]
+        if card_cols:
+            card_alters = {
+                "origin": "ALTER TABLE revive_cards ADD COLUMN origin VARCHAR(16) DEFAULT 'other'",
+                "origin_ref": "ALTER TABLE revive_cards ADD COLUMN origin_ref VARCHAR(64)",
+                "created_at_ms": "ALTER TABLE revive_cards ADD COLUMN created_at_ms INTEGER DEFAULT 0",
+            }
+            for name, ddl in card_alters.items():
+                if name not in card_cols:
+                    conn.execute(text(ddl))
 
         # 同一用户同一站仅允许一条 alive 报名（防连点重复）
         idx_rows = conn.execute(text("PRAGMA index_list(entries)")).fetchall()

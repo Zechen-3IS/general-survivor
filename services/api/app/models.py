@@ -27,6 +27,8 @@ class CalendarSlot(Base):
     label: Mapped[str] = mapped_column(String(128))
     note: Mapped[str] = mapped_column(String(255), default="")
     register_hint: Mapped[str] = mapped_column(String(255), default="")
+    # 管理员手动截止报名（与自动调剂窗口独立）
+    registration_closed: Mapped[bool] = mapped_column(Boolean, default=False)
 
     tournaments: Mapped[list["Tournament"]] = relationship(back_populates="slot")
 
@@ -197,3 +199,8 @@ class ReviveCard(Base):
     status: Mapped[str] = mapped_column(String(16), default="available")  # available | used
     used_entry_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     used_at_ms: Mapped[int] = mapped_column(Integer, default=0)
+    # purchase | champion | other；仅 purchase 计入年度购买限额
+    origin: Mapped[str] = mapped_column(String(16), default="other")
+    # 夺冠发卡时记 entry.id，避免同一站重复发
+    origin_ref: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    created_at_ms: Mapped[int] = mapped_column(Integer, default=0)

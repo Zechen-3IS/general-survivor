@@ -44,7 +44,7 @@ def my_inventory(user: User = Depends(get_current_user), db: Session = Depends(g
 def shop_catalog(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     ensure_starter_inventory(db, user)
     db.refresh(user)
-    return list_shop_catalog(float(user.wallet or 0))
+    return list_shop_catalog(float(user.wallet or 0), db=db, user_id=user.id)
 
 
 @router.post("/shop/revive-cards/purchase")
