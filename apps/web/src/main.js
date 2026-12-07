@@ -787,6 +787,21 @@ function openModal({ title, bodyHtml, actions = [] }) {
   return root;
 }
 
+/** 居中提示弹窗（用于余额不足等需明确确认的提示） */
+function openAlert({ title = '提示', message, okLabel = '知道了' } = {}) {
+  return openModal({
+    title,
+    bodyHtml: `<p style="margin:0;line-height:1.55">${esc(message || '')}</p>`,
+    actions: [
+      {
+        id: 'ok',
+        label: okLabel,
+        onClick: () => closeModal(),
+      },
+    ],
+  });
+}
+
 function openRegisterModal(tournamentId, onDone) {
   openModal({
     title: '确认报名',
@@ -832,6 +847,7 @@ function openRegisterModal(tournamentId, onDone) {
 function openShopBuyModal(sku, wallet, { requireLogin = false } = {}) {
   const title = sku.title || sku.name || sku.label || '复活卡';
   const price = Number(sku.price ?? 0);
+  const bal = Number(wallet ?? 0);
   openModal({
     title: '购买复活卡',
     bodyHtml: `
@@ -840,7 +856,7 @@ function openShopBuyModal(sku, wallet, { requireLogin = false } = {}) {
         <div>
           <div class="title">${esc(title)}</div>
           <div class="meta">价格 ${esc(price)} 虚拟币</div>
-          <div class="meta">当前余额 ${esc(wallet)} 虚拟币</div>
+          <div class="meta">当前余额 ${esc(bal)} 虚拟币</div>
         </div>
       </div>`,
     actions: [
@@ -859,19 +875,28 @@ function openShopBuyModal(sku, wallet, { requireLogin = false } = {}) {
             go(`/login?next=${encodeURIComponent('/shop')}`);
             return;
           }
-          if (Number(wallet) < price) {
-            toast('虚拟币不足');
+          if (bal < price) {
+            openAlert({
+              title: '虚拟币不足',
+              message: `购买「${title}」需要 ${price} 虚拟币，当前余额 ${bal}。`,
+            });
             return;
           }
           btn.disabled = true;
           try {
             const r = await Api.buyReviveCard(sku.skuId || sku.id);
-            toast((r.data && r.data.message) || '购买成功');
             closeModal();
+            openAlert({
+              title: '购买成功',
+              message: (r.data && r.data.message) || `已购买「${title}」`,
+            });
             renderShop();
           } catch (err) {
-            toast(err.message || '购买失败');
-            btn.disabled = false;
+            const msg = err.message || '购买失败';
+            openAlert({
+              title: msg.includes('虚拟币不足') ? '虚拟币不足' : '购买失败',
+              message: msg,
+            });
           }
         },
       },
