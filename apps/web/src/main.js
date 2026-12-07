@@ -75,9 +75,9 @@ function shell(content, activeTab) {
   const user = getUser();
   const tabs = [
     ['/', '赛历'],
-    ['/bag', '物品'],
     ['/shop', '商店'],
     ['/rank', '排名'],
+    ['/rules', '规则'],
     ['/mine', '我的'],
   ];
   const tabActive = activeTab === '/calendar' ? '/' : activeTab;
@@ -983,76 +983,6 @@ async function fillTournamentRevivePanel(entryId, onDone) {
   }
 }
 
-async function renderBag() {
-  if (!requireAuth('/bag')) return;
-  app.innerHTML = shell(`<div class="panel"><p class="muted">加载物品…</p></div>`, '/bag');
-  try {
-    const invRes = await Api.getInventory();
-    const inv = invRes.data || {};
-    const cards = inventoryCards(inv);
-    const groups = groupCardCounts(cards);
-    const available = Number(inv.availableCount ?? cards.filter((c) => c.status === 'available').length);
-    app.innerHTML = shell(
-      `
-      <div class="page-head">
-        <div>
-          <h1>物品</h1>
-          <p class="lead">钱包 ${esc(inv.wallet ?? 0)} · 可用复活卡 ${esc(available)} 张 · <a href="#/shop">去商店</a></p>
-        </div>
-      </div>
-      <div class="panel">
-        <h3>复活卡数量</h3>
-        <div class="card-list">
-          ${
-            groups.length
-              ? groups
-                  .map(
-                    (g) => `
-            <div class="card bag-row">
-              <img class="bag-thumb" src="${esc(g.imageUrl)}" alt="" />
-              <div>
-                <div class="title">${esc(g.title)}</div>
-                <div class="meta">可用 ${esc(g.available)} · 合计 ${esc(g.total)}${g.used ? ` · 已用 ${esc(g.used)}` : ''}</div>
-              </div>
-              <div class="bag-count">${esc(g.available)}</div>
-            </div>`,
-                  )
-                  .join('')
-              : '<p class="empty">暂无复活卡，去商店看看</p>'
-          }
-        </div>
-      </div>
-      <div class="panel">
-        <h3>明细</h3>
-        <div class="revive-grid">
-          ${
-            cards.length
-              ? cards
-                  .map(
-                    (c) => `
-            <div class="revive-card">
-              <img src="${esc(c.imageUrl)}" alt="" />
-              <div class="body">
-                <div class="title">${esc(c.title)}</div>
-                <div class="meta">${esc(STATUS_ZH[c.status] || c.status || '—')} · ${esc(c.maxRound || 'QF')}</div>
-              </div>
-            </div>`,
-                  )
-                  .join('')
-              : '<p class="empty">无明细</p>'
-          }
-        </div>
-      </div>`,
-      '/bag',
-    );
-  } catch (err) {
-    app.innerHTML = shell(
-      `<div class="panel"><p class="error">${esc(err.message)}</p></div>`,
-      '/bag',
-    );
-  }
-}
-
 const GUEST_SHOP_SKUS = [
   { id: 'sku-qual-q2', level: 250, maxRound: 'Q2', price: 5000, annualLimit: 2 },
   { id: 'sku-250-qf', level: 250, maxRound: 'QF', price: 10000, annualLimit: 2 },
@@ -1085,7 +1015,7 @@ function paintShopGrid(skus, wallet, { guest = false, note = '' } = {}) {
         <p class="lead">${
           guest
             ? `<a href="#/login?next=${encodeURIComponent('/shop')}">登录后购买</a>`
-            : `余额 ${esc(wallet)} 虚拟币 · <a href="#/bag">看物品</a>`
+            : `余额 ${esc(wallet)} 虚拟币 · <a href="#/mine">我的</a>`
         }</p>
         ${note ? `<p class="muted" style="margin:8px 0 0">${esc(note)}</p>` : ''}
       </div>
@@ -1154,9 +1084,10 @@ async function renderMine() {
     const [mineRes, invRes] = await Promise.all([Api.getMine(), Api.getInventory()]);
     const mine = mineRes.data || {};
     const inv = invRes.data || {};
+    const cards = inventoryCards(inv);
+    const groups = groupCardCounts(cards);
     const available = Number(
-      inv.availableCount ??
-        inventoryCards(inv).filter((c) => c.status === 'available').length,
+      inv.availableCount ?? cards.filter((c) => c.status === 'available').length,
     );
     const entries = []
       .concat(mine.entries || [])
@@ -1166,17 +1097,14 @@ async function renderMine() {
       <div class="page-head">
         <div>
           <h1>${esc(mine.nickname || getUser()?.nickname || '我的')}</h1>
-          <p class="lead">钱包 ${esc(mine.wallet ?? inv.wallet ?? 0)} · 可用复活卡 ${esc(available)} 张</p>
+          <p class="lead">钱包 ${esc(mine.wallet ?? inv.wallet ?? 0)} · 可用复活卡 ${esc(available)} 张 · <a href="#/shop">去商店</a></p>
         </div>
         <div class="row">
-          <a class="btn sm" href="#/bag">物品</a>
-          <a class="btn ghost sm" href="#/shop">商店</a>
-          <a class="btn ghost sm" href="#/rules">规则</a>
           <button class="btn ghost sm" id="logout">退出登录</button>
         </div>
       </div>
       <div class="panel">
-        <h3>我的报名</h3>
+        <h3>报名</h3>
         <div class="card-list">
           ${
             entries
@@ -1187,9 +1115,49 @@ async function renderMine() {
               <div class="meta">${esc(entrySummaryZh(e))}</div>
             </a>`,
               )
-              .join('') || '<p class="empty">暂无</p>'
+              .join('') || '<p class="empty">暂无报名</p>'
           }
         </div>
+      </div>
+      <div class="panel">
+        <h3>物品</h3>
+        <div class="card-list">
+          ${
+            groups.length
+              ? groups
+                  .map(
+                    (g) => `
+            <div class="card bag-row">
+              <img class="bag-thumb" src="${esc(g.imageUrl)}" alt="" />
+              <div>
+                <div class="title">${esc(g.title)}</div>
+                <div class="meta">可用 ${esc(g.available)} · 合计 ${esc(g.total)}${g.used ? ` · 已用 ${esc(g.used)}` : ''}</div>
+              </div>
+              <div class="bag-count">${esc(g.available)}</div>
+            </div>`,
+                  )
+                  .join('')
+              : '<p class="empty">暂无复活卡，去商店看看</p>'
+          }
+        </div>
+        ${
+          cards.length
+            ? `<div class="revive-grid" style="margin-top:14px">
+          ${cards
+            .map(
+              (c) => `
+            <div class="revive-card">
+              <img src="${esc(c.imageUrl)}" alt="" />
+              <div class="body">
+                <div class="title">${esc(c.title)}</div>
+                <div class="meta">${esc(STATUS_ZH[c.status] || c.status || '—')} · ${esc(c.maxRound || 'QF')}</div>
+              </div>
+            </div>`,
+            )
+            .join('')}
+        </div>`
+            : ''
+        }
       </div>`,
       '/mine',
     );
@@ -1218,8 +1186,7 @@ function rulesSectionsHtml(sections) {
 }
 
 async function renderRules() {
-  if (!requireAuth('/rules')) return;
-  app.innerHTML = shell(`<div class="panel"><p class="muted">加载规则…</p></div>`, '/mine');
+  app.innerHTML = shell(`<div class="panel"><p class="muted">加载规则…</p></div>`, '/rules');
   let sections = [];
   try {
     const res = await Api.getRulesSummary();
@@ -1254,7 +1221,7 @@ async function renderRules() {
     <div class="panel rules-doc">
       ${rulesSectionsHtml(sections)}
     </div>`,
-    '/mine',
+    '/rules',
   );
 }
 
@@ -1269,7 +1236,7 @@ async function render() {
   if (path === '/board') return renderBoard(params);
   if (path === '/rank') return renderRank(params);
   if (path === '/rank-detail') return renderRankDetail(params);
-  if (path === '/bag' || path === '/items' || path === '/inventory') return renderBag();
+  if (path === '/bag' || path === '/items' || path === '/inventory') return go('/mine');
   if (path === '/shop') return renderShop();
   if (path === '/mine') return renderMine();
   if (path === '/rules') return renderRules();
