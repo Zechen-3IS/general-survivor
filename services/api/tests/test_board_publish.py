@@ -37,7 +37,28 @@ def _seed(db: Session, *, start: date):
         score_ladder_json="[]",
         prize_ladder_json="[]",
     )
-    db.add(t)
+    peer = Tournament(
+        id="t-pub-atp-b",
+        slot_id=slot.id,
+        name="公示站乙",
+        tour="ATP",
+        level="250",
+        city="",
+        surface="",
+        capacity=32,
+        status="upcoming",
+        status_label="未开赛",
+        start_date=start,
+        end_date=start + timedelta(days=6),
+        days=5,
+        bye_n=0,
+        entry_count=0,
+        candidate_capacity=24,
+        blurb="",
+        score_ladder_json="[]",
+        prize_ladder_json="[]",
+    )
+    db.add_all([t, peer])
     user = User(openid="web:pub-tester", nickname="pub-tester", wallet=0)
     db.add(user)
     db.commit()

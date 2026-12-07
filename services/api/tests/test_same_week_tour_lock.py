@@ -82,7 +82,28 @@ def _seed_week(db: Session):
         score_ladder_json="[]",
         prize_ladder_json="[]",
     )
-    db.add_all([atp_a, atp_b, wta])
+    wta_b = Tournament(
+        id="t-wta-b",
+        slot_id=slot.id,
+        name="WTA乙",
+        tour="WTA",
+        level="250",
+        city="",
+        surface="",
+        capacity=32,
+        status="upcoming",
+        status_label="未开赛",
+        start_date=date(2027, 2, 1),
+        end_date=date(2027, 2, 7),
+        days=5,
+        bye_n=0,
+        entry_count=0,
+        candidate_capacity=24,
+        blurb="",
+        score_ladder_json="[]",
+        prize_ladder_json="[]",
+    )
+    db.add_all([atp_a, atp_b, wta, wta_b])
     user = User(openid="web:lock-tester", nickname="lock-tester", wallet=0)
     db.add(user)
     db.commit()

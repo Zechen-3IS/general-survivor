@@ -49,11 +49,11 @@ SHOP_SKUS: List[Dict[str, Any]] = [
 
 # 每年商店购买上限（夺冠发放不计）
 ANNUAL_PURCHASE_LIMITS: Dict[str, int] = {
-    "gs": 1,
-    "masters": 2,
-    "500": 2,
-    "250": 2,
-    "qual": 2,
+    "gs": 2,
+    "masters": 4,
+    "500": 4,
+    "250": 4,
+    "qual": 4,
 }
 
 
@@ -152,7 +152,7 @@ def list_shop_catalog(
         "wallet": float(wallet or 0),
         "currency": "虚拟币",
         "year": date.today().year,
-        "note": "每年购买上限：大满贯 1 张；大师赛 / 500 / 250 / 资格赛各 2 张。夺冠发放不计入购买次数。",
+        "note": "每年购买上限：大满贯 2 张；大师赛 / 500 / 250 / 资格赛各 4 张。夺冠发放不计入购买次数。",
         "items": items,
     }
 

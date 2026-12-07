@@ -19,7 +19,7 @@ def _db():
     return Session(engine)
 
 
-def test_gs_purchase_limit_one_per_year():
+def test_gs_purchase_limit_two_per_year():
     db = _db()
     user = User(openid="u-limit", nickname="限额", wallet=1_000_000)
     db.add(user)
@@ -28,18 +28,20 @@ def test_gs_purchase_limit_one_per_year():
 
     r1 = purchase_revive_card(db, user, "sku-gs-qf")
     assert r1["ok"] is True
-    assert r1["annualRemaining"] == 0
+    assert r1["annualRemaining"] == 1
+    r2 = purchase_revive_card(db, user, "sku-gs-qf")
+    assert r2["annualRemaining"] == 0
 
     try:
         purchase_revive_card(db, user, "sku-gs-qf")
-        assert False, "should block second GS purchase"
+        assert False, "should block third GS purchase"
     except Exception as exc:  # HTTPException
         assert "购买次数" in str(exc.detail)
 
     catalog = list_shop_catalog(float(user.wallet), db=db, user_id=user.id)
     gs = next(i for i in catalog["items"] if i["skuId"] == "sku-gs-qf")
     assert gs["soldOut"] is True
-    assert gs["annualLimit"] == ANNUAL_PURCHASE_LIMITS["gs"]
+    assert gs["annualLimit"] == ANNUAL_PURCHASE_LIMITS["gs"] == 2
     db.close()
 
 
@@ -69,7 +71,7 @@ def test_champion_grant_does_not_count_toward_purchase_limit():
         score_ladder_json="[]",
         prize_ladder_json="[]",
     )
-    user = User(openid="u-champ", nickname="冠军", wallet=200_000)
+    user = User(openid="u-champ", nickname="冠军", wallet=400_000)
     db.add(tour)
     db.add(user)
     db.commit()
@@ -90,15 +92,15 @@ def test_champion_grant_does_not_count_toward_purchase_limit():
     assert card is not None
     assert card.origin == "champion"
 
-    # 仍可买满大师赛购买额度 2 张
-    purchase_revive_card(db, user, "sku-1000-qf")
-    purchase_revive_card(db, user, "sku-1000-qf")
+    # 仍可买满大师赛购买额度 4 张
+    for _ in range(4):
+        purchase_revive_card(db, user, "sku-1000-qf")
     purchased = (
         db.query(ReviveCard)
         .filter(ReviveCard.user_id == user.id, ReviveCard.origin == "purchase")
         .count()
     )
-    assert purchased == 2
+    assert purchased == 4
     champ_n = (
         db.query(ReviveCard)
         .filter(ReviveCard.user_id == user.id, ReviveCard.origin == "champion")

@@ -984,11 +984,11 @@ async function fillTournamentRevivePanel(entryId, onDone) {
 }
 
 const GUEST_SHOP_SKUS = [
-  { id: 'sku-qual-q2', level: 250, maxRound: 'Q2', price: 5000, annualLimit: 2 },
-  { id: 'sku-250-qf', level: 250, maxRound: 'QF', price: 10000, annualLimit: 2 },
-  { id: 'sku-500-qf', level: 500, maxRound: 'QF', price: 20000, annualLimit: 2 },
-  { id: 'sku-1000-qf', level: 1000, maxRound: 'QF', price: 50000, annualLimit: 2 },
-  { id: 'sku-gs-qf', level: 2000, maxRound: 'QF', price: 100000, annualLimit: 1 },
+  { id: 'sku-qual-q2', level: 250, maxRound: 'Q2', price: 5000, annualLimit: 4 },
+  { id: 'sku-250-qf', level: 250, maxRound: 'QF', price: 10000, annualLimit: 4 },
+  { id: 'sku-500-qf', level: 500, maxRound: 'QF', price: 20000, annualLimit: 4 },
+  { id: 'sku-1000-qf', level: 1000, maxRound: 'QF', price: 50000, annualLimit: 4 },
+  { id: 'sku-gs-qf', level: 2000, maxRound: 'QF', price: 100000, annualLimit: 2 },
 ].map((s) =>
   enrichCard({
     ...s,
@@ -1067,7 +1067,7 @@ async function renderShop() {
       guest: false,
       note:
         shop.note ||
-        '每年购买上限：大满贯 1 张；大师赛 / 500 / 250 / 资格赛各 2 张。夺冠发放不计入。',
+        '每年购买上限：大满贯 2 张；大师赛 / 500 / 250 / 资格赛各 4 张。夺冠发放不计入。',
     });
   } catch (err) {
     app.innerHTML = shell(

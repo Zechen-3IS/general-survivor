@@ -21,8 +21,24 @@ from app.domain.registration import (
 from app.models import CalendarSlot, Entry, Match, Tournament, User
 
 
-def tournament_accepts_registration(tour: Tournament, *, today=None) -> tuple[bool, str]:
-    """未开赛 / 进行中可报名；已结束或未知状态不可。"""
+def _is_gs_or_1000_level(level: str) -> bool:
+    from app.domain.registration import normalize_level
+
+    return normalize_level(level) in ("GS", "1000")
+
+
+def tournament_accepts_registration(
+    tour: Tournament,
+    *,
+    today=None,
+    db: Session | None = None,
+    ignore_registration_closed: bool = False,
+) -> tuple[bool, str]:
+    """未开赛 / 进行中可报名；已结束、管理员截止、政策不允许或未知状态不可。
+
+    政策：大满贯与 1000 赛不开放报名；同周同性别线仅一站时亦不开放；
+    仅当同周同性别有多站并行时，非 GS/1000 的站点可报名。
+    """
     from datetime import date as _date
 
     today = today or _date.today()
@@ -30,6 +46,26 @@ def tournament_accepts_registration(tour: Tournament, *, today=None) -> tuple[bo
         return False, "赛事不存在"
     if tour.end_date and tour.end_date < today:
         return False, "赛事已结束，不可报名"
+    if not ignore_registration_closed:
+        slot = getattr(tour, "slot", None)
+        if slot is None and db is not None and tour.slot_id:
+            slot = db.get(CalendarSlot, tour.slot_id)
+        if slot is not None and bool(getattr(slot, "registration_closed", False)):
+            return False, "本时段报名已截止"
+
+    # 大满贯 / 1000：永不开放玩家报名
+    if _is_gs_or_1000_level(tour.level or ""):
+        return False, "大满贯与 1000 赛不开放报名"
+
+    # 同周同性别须多站并行才开放报名
+    if db is not None and tour.slot_id and tour.tour:
+        peers = tours_in_slot_line(db, tour.slot_id, (tour.tour or "").upper())
+        if len(peers) < 2:
+            return False, "同周同性别仅一站时不开放报名"
+    elif db is None:
+        # 无 DB 时无法判断并行场次，保守拒绝
+        return False, "同周同性别仅一站时不开放报名"
+
     if tour.start_date and tour.start_date <= today and tour.end_date and today <= tour.end_date:
         return True, ""
     if (tour.status or "") in ("open", "upcoming", "live"):
@@ -428,6 +464,7 @@ def registration_board(db: Session, slot_id: str, tour_line: str) -> dict:
             "id": slot_id,
             "label": slot.label if slot else slot_id,
             "note": slot.note if slot else "",
+            "registrationClosed": bool(getattr(slot, "registration_closed", False)) if slot else False,
         },
         "tour": tour_line.upper(),
         "n": n,
@@ -455,7 +492,9 @@ def admin_register_user(
     tour = db.get(Tournament, tournament_id)
     if not tour:
         raise ValueError("赛事不存在")
-    ok, reason = tournament_accepts_registration(tour, today=today)
+    ok, reason = tournament_accepts_registration(
+        tour, today=today, db=db, ignore_registration_closed=True
+    )
     if not ok:
         raise ValueError(reason)
 
@@ -669,6 +708,7 @@ def list_slots(db: Session) -> List[dict]:
                 "id": s.id,
                 "label": s.label,
                 "note": s.note,
+                "registrationClosed": bool(getattr(s, "registration_closed", False)),
                 "tournaments": [
                     {"id": t.id, "name": t.name, "tour": t.tour, "level": t.level}
                     for t in tours
