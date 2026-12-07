@@ -50,7 +50,6 @@ module.exports = {
   getInventory: (...args) => withMockFallback('getInventory', args),
   getReviveEligibility: (...args) => withMockFallback('getReviveEligibility', args),
   useRevive: (...args) => withMockFallback('useRevive', args),
-  grantReviveCard: (...args) => withMockFallback('grantReviveCard', args),
   getReviveShop: (...args) => withMockFallback('getReviveShop', args),
   buyReviveCard: (...args) => withMockFallback('buyReviveCard', args),
   getSeasonCalendar: (...args) => withMockFallback('getSeasonCalendar', args),

@@ -271,15 +271,6 @@ module.exports = {
     );
   },
 
-  grantReviveCard(payload) {
-    return this._withAuth(() =>
-      request('/admin/dev/grant-revive-card', {
-        method: 'POST',
-        data: payload || { level: 1000, maxRound: 'QF', eta: 0.8 }
-      })
-    );
-  },
-
   getReviveShop() {
     return this._withAuth(() => request('/shop/revive-cards'));
   },

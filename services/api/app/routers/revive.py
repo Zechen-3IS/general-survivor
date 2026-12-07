@@ -3,15 +3,13 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
-from app.core.security import get_admin_user, get_current_user
-from app.domain.card_display import enrich_card_dict
+from app.core.security import get_current_user
 from app.domain.revive import (
     ensure_starter_inventory,
-    grant_revive_card,
     list_user_cards,
     revive_eligibility,
     use_revive_card,
@@ -24,12 +22,6 @@ router = APIRouter(tags=["revive"])
 
 class ReviveBody(BaseModel):
     cardId: Optional[str] = None
-
-
-class GrantCardBody(BaseModel):
-    level: int = 1000
-    maxRound: str = "QF"
-    eta: float = Field(default=0.8, ge=0.8, le=0.8)
 
 
 class BuyCardBody(BaseModel):
@@ -88,28 +80,3 @@ def revive_entry(
 ):
     ensure_starter_inventory(db, user)
     return use_revive_card(db, user, entry_id, body.cardId)
-
-
-@router.post("/admin/dev/grant-revive-card")
-def admin_grant_card(
-    body: GrantCardBody,
-    user: User = Depends(get_admin_user),
-    db: Session = Depends(get_db),
-):
-    """兼容旧路径：发卡给当前管理员自己。正式请用 POST /admin/users/{id}/revive-cards。"""
-    card = grant_revive_card(
-        db, user.id, level=body.level, max_round=body.maxRound, eta=body.eta
-    )
-    return {
-        "ok": True,
-        "card": enrich_card_dict(
-            {
-                "id": card.id,
-                "label": card.label,
-                "level": card.level,
-                "maxRound": card.max_round,
-                "eta": card.eta,
-                "status": card.status,
-            }
-        ),
-    }

@@ -147,6 +147,7 @@ function shell(active, bodyHtml) {
       <nav class="nav">
         <a href="#/" class="${active === 'home' ? 'active' : ''}">总览</a>
         <a href="#/users" class="${active === 'users' ? 'active' : ''}">用户</a>
+        <a href="#/picks" class="${active === 'picks' ? 'active' : ''}">选人总览</a>
         <a href="#/registration" class="${active === 'registration' ? 'active' : ''}">报名调剂</a>
         <a href="#/tournaments" class="${active === 'tournaments' ? 'active' : ''}">赛事分档</a>
         <a href="#/ops" class="${active === 'ops' ? 'active' : ''}">结算运营</a>
@@ -161,13 +162,13 @@ async function renderLogin() {
   app.innerHTML = `
   <div class="login-wrap">
     <form class="login-card" id="login-form">
-      <div class="brand-mark">签表幸存者 · 旧纳版</div>
+      <div class="brand-mark">签表幸存者 · 运营台</div>
       <h1>管理员登录</h1>
-      <p class="muted">与玩家小程序分离 · 默认账号密码均为 admin</p>
+      <p class="muted">仅运营账号可进入 · 与玩家端完全分离</p>
       <label>账号</label>
-      <input name="username" value="admin" autocomplete="username" />
+      <input name="username" autocomplete="username" autofocus />
       <label>密码</label>
-      <input name="password" type="password" value="admin" autocomplete="current-password" />
+      <input name="password" type="password" autocomplete="current-password" />
       <button class="btn" type="submit">进入管理台</button>
       <div class="error" id="login-error" hidden></div>
     </form>
@@ -238,7 +239,7 @@ async function renderUsers() {
   app.innerHTML = shell(
     'users',
     `
-    ${pageHead('用户管理', '检索玩家、改钱包与角色，或进入详情代发复活符。')}
+    ${pageHead('用户管理', '检索玩家、改钱包与角色，或进入详情查看对局与选人。')}
     <div class="panel">
       <div class="panel-toolbar">
         <label>搜索
@@ -304,21 +305,6 @@ async function renderUserDetail(id) {
       <div class="error" id="user-err" hidden></div>
     </div>
     <div class="panel">
-      <h2>代发复活符</h2>
-      <div class="row">
-        <label>级别 <input id="c-level" type="number" value="1000" class="narrow" /></label>
-        <label>轮次
-          <select id="c-round">
-            <option value="R32">第三十二强</option>
-            <option value="R16">十六强</option>
-            <option value="QF" selected>八强</option>
-          </select>
-        </label>
-        <label>折扣 η <input id="c-eta" type="number" step="0.1" min="0.5" max="0.9" value="0.9" class="narrow" /></label>
-        <button class="btn secondary" id="grant-card">发放</button>
-      </div>
-    </div>
-    <div class="panel">
       <h2>对局</h2>
       <div class="table-wrap">
       <table>
@@ -340,6 +326,30 @@ async function renderUserDetail(id) {
           </tr>`
             )
             .join('') || '<tr><td colspan="6" class="muted">无对局</td></tr>'}
+        </tbody>
+      </table>
+      </div>
+    </div>
+    <div class="panel">
+      <h2>选人记录</h2>
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>站</th><th>日</th><th>主选</th><th>备选</th><th>锁定</th><th>结果</th></tr></thead>
+        <tbody>
+          ${(data.entries || [])
+            .flatMap((e) =>
+              (e.picks || []).map(
+                (p) => `<tr>
+            <td>${esc(e.tournamentName)}</td>
+            <td>D${esc(p.dayIndex)}</td>
+            <td>${esc(p.mainPlayerName || p.mainPlayerId || '—')}</td>
+            <td>${esc(p.altPlayerName || p.altPlayerId || '—')}</td>
+            <td>${p.locked ? '是' : '否'}</td>
+            <td>${esc(p.outcome || '—')}${p.effectivePlayerName ? ` · ${esc(p.effectivePlayerName)}` : ''}</td>
+          </tr>`
+              )
+            )
+            .join('') || '<tr><td colspan="6" class="muted">暂无选人</td></tr>'}
         </tbody>
       </table>
       </div>
@@ -384,21 +394,6 @@ async function renderUserDetail(id) {
       err.textContent = ex.message;
     }
   };
-  document.getElementById('grant-card').onclick = async () => {
-    try {
-      const card = await Admin.grantCard(id, {
-        level: Number(document.getElementById('c-level').value),
-        maxRound: document.getElementById('c-round').value,
-        eta: Number(document.getElementById('c-eta').value)
-      });
-      msg.hidden = false;
-      msg.textContent = `已发放 ${card.card?.title || card.card?.label}`;
-      render();
-    } catch (ex) {
-      err.hidden = false;
-      err.textContent = ex.message;
-    }
-  };
   document.querySelectorAll('.force').forEach((btn) => {
     btn.onclick = async () => {
       try {
@@ -413,6 +408,95 @@ async function renderUserDetail(id) {
   wireLogout();
 }
 
+async function renderPicks() {
+  const slotsPayload = await Admin.slots();
+  const slots = slotsPayload.slots || [];
+  const toursPayload = await Admin.tournaments();
+  const tours = toursPayload.tournaments || [];
+  const { params } = route();
+  const slotId = params.slotId || '';
+  const tournamentId = params.tournamentId || '';
+  const userId = params.userId || '';
+  const data = await Admin.picks({ slotId, tournamentId, userId, limit: 800 });
+
+  app.innerHTML = shell(
+    'picks',
+    `
+    ${pageHead('选人总览', '查看全部用户的每日主选 / 备选与结算结果。')}
+    <div class="panel">
+      <div class="panel-toolbar">
+        <label>时段
+          <select id="pick-slot">
+            <option value="">全部时段</option>
+            ${slots
+              .map(
+                (s) =>
+                  `<option value="${esc(s.id)}" ${s.id === slotId ? 'selected' : ''}>${esc(s.label || s.id)}</option>`
+              )
+              .join('')}
+          </select>
+        </label>
+        <label>赛事
+          <select id="pick-tour">
+            <option value="">全部赛事</option>
+            ${tours
+              .map(
+                (t) =>
+                  `<option value="${esc(t.id)}" ${t.id === tournamentId ? 'selected' : ''}>${esc(t.name)}（${t.tour === 'WTA' ? '女单' : '男单'}）</option>`
+              )
+              .join('')}
+          </select>
+        </label>
+        <label>用户编号
+          <input id="pick-user" class="narrow" value="${esc(userId)}" placeholder="可选" />
+        </label>
+        <button class="btn secondary" id="pick-reload">筛选</button>
+      </div>
+      <p class="muted">共 ${data.total || 0} 条选人记录</p>
+      <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>用户</th><th>站</th><th>线</th><th>状态</th><th>日</th>
+            <th>主选</th><th>备选</th><th>锁定</th><th>结果</th><th>分</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${(data.picks || [])
+            .map(
+              (p) => `<tr>
+            <td><a href="#/users/${p.userId}">${esc(p.nickname)}</a> <span class="muted">#${p.userId}</span></td>
+            <td>${esc(p.tournamentName)}</td>
+            <td>${chipTour(p.tour)}</td>
+            <td>${chipStatus(p.entryStatus)}</td>
+            <td>D${esc(p.dayIndex)}</td>
+            <td>${esc(p.mainPlayerName || p.mainPlayerId || '—')}</td>
+            <td>${esc(p.altPlayerName || p.altPlayerId || '—')}</td>
+            <td>${p.locked ? '是' : '否'}</td>
+            <td>${esc(p.outcome || '—')}${p.effectivePlayerName ? ` · ${esc(p.effectivePlayerName)}` : ''}</td>
+            <td>${p.points != null ? esc(p.points) : '—'}</td>
+          </tr>`
+            )
+            .join('') || '<tr><td colspan="10" class="muted">暂无选人数据</td></tr>'}
+        </tbody>
+      </table>
+      </div>
+    </div>`
+  );
+  document.getElementById('pick-reload').onclick = () => {
+    const s = document.getElementById('pick-slot').value;
+    const t = document.getElementById('pick-tour').value;
+    const u = document.getElementById('pick-user').value.trim();
+    const q = new URLSearchParams();
+    if (s) q.set('slotId', s);
+    if (t) q.set('tournamentId', t);
+    if (u) q.set('userId', u);
+    const qs = q.toString();
+    location.hash = `#/picks${qs ? `?${qs}` : ''}`;
+  };
+  wireLogout();
+}
+
 async function renderRegistration() {
   const slotsPayload = await Admin.slots();
   const slots = slotsPayload.slots || [];
@@ -423,13 +507,16 @@ async function renderRegistration() {
   const usersPayload = await Admin.users('');
   const tourOptions = (board && board.tournaments) || [];
   const nameById = Object.fromEntries(tourOptions.map((t) => [t.id, t.name]));
+  const closed =
+    (board && board.slot && board.slot.registrationClosed) ||
+    (slots.find((s) => s.id === slotId) || {}).registrationClosed;
 
   app.innerHTML = shell(
     'registration',
     `
     ${pageHead(
       '报名与调剂',
-      '按赛历时段与性别线计算候选容量，执行调剂后写入正赛 / 资格赛（可迁站）。'
+      '按赛历时段与性别线计算候选容量；可结束报名并强制执行调剂。'
     )}
     <div class="panel">
       <div class="panel-toolbar">
@@ -438,7 +525,7 @@ async function renderRegistration() {
             ${slots
               .map(
                 (s) =>
-                  `<option value="${esc(s.id)}" ${s.id === slotId ? 'selected' : ''}>${esc(s.label || s.id)}</option>`
+                  `<option value="${esc(s.id)}" ${s.id === slotId ? 'selected' : ''}>${esc(s.label || s.id)}${s.registrationClosed ? ' · 已截止' : ''}</option>`
               )
               .join('')}
           </select>
@@ -452,6 +539,11 @@ async function renderRegistration() {
         <button class="btn secondary" id="reg-reload">刷新</button>
         <button class="btn secondary" id="reg-preview">预览调剂</button>
         <button class="btn" id="reg-apply">执行调剂</button>
+        ${
+          closed
+            ? `<button class="btn ghost" id="reg-open">重新开放报名</button>`
+            : `<button class="btn" id="reg-close">结束报名并调剂</button>`
+        }
       </div>
       <div class="ok" id="reg-msg" hidden></div>
       <div class="error" id="reg-err" hidden></div>
@@ -460,6 +552,7 @@ async function renderRegistration() {
           ? `<div class="metric-strip">
               <span class="metric">报名人数 <b>${board.n}</b></span>
               <span class="metric">正赛总容量 <b>${board.m}</b></span>
+              <span class="metric">报名状态 <b>${closed ? '已截止' : '开放中'}</b></span>
               ${board.soloAutoMain ? '<span class="metric">独站大满贯/千禧 · 全进正赛</span>' : ''}
             </div>
             ${(board.notes || []).map((n) => `<p class="muted" style="margin-top:8px">${esc(n)}</p>`).join('')}`
@@ -608,11 +701,11 @@ async function renderRegistration() {
   };
 
   document.getElementById('reg-apply').onclick = async () => {
-    if (!confirm('确认对本线报名执行调剂并写入数据库？')) return;
+    if (!confirm('确认对本线报名执行调剂并写入数据库？（将强制执行，不受自动窗口限制）')) return;
     msg.hidden = true;
     err.hidden = true;
     try {
-      const res = await Admin.allocate(slotId, tourLine, false);
+      const res = await Admin.allocate(slotId, tourLine, false, true);
       logEl.style.display = 'block';
       logEl.textContent = JSON.stringify(res, null, 2);
       msg.hidden = false;
@@ -623,6 +716,53 @@ async function renderRegistration() {
       err.textContent = ex.message;
     }
   };
+
+  const closeBtn = document.getElementById('reg-close');
+  if (closeBtn) {
+    closeBtn.onclick = async () => {
+      if (
+        !confirm(
+          '确认结束本时段报名？玩家将无法再报名；同时对男单/女单强制执行调剂。'
+        )
+      )
+        return;
+      msg.hidden = true;
+      err.hidden = true;
+      try {
+        const res = await Admin.closeRegistration(slotId, {
+          allocate: true,
+          tours: ['ATP', 'WTA']
+        });
+        logEl.style.display = 'block';
+        logEl.textContent = JSON.stringify(res, null, 2);
+        const okN = (res.allocations || []).filter((a) => a.ok).length;
+        msg.hidden = false;
+        msg.textContent = `报名已截止；调剂完成 ${okN} 条线`;
+        setTimeout(render, 500);
+      } catch (ex) {
+        err.hidden = false;
+        err.textContent = ex.message;
+      }
+    };
+  }
+
+  const openBtn = document.getElementById('reg-open');
+  if (openBtn) {
+    openBtn.onclick = async () => {
+      if (!confirm('重新开放本时段报名？（不撤销已写入的调剂结果）')) return;
+      msg.hidden = true;
+      err.hidden = true;
+      try {
+        await Admin.openRegistration(slotId);
+        msg.hidden = false;
+        msg.textContent = '报名已重新开放';
+        setTimeout(render, 400);
+      } catch (ex) {
+        err.hidden = false;
+        err.textContent = ex.message;
+      }
+    };
+  }
 
   document.getElementById('reg-sim').onclick = async () => {
     if (!slotId) {
@@ -935,6 +1075,7 @@ async function render() {
   try {
     if (path === '/' || path === '') await renderHome();
     else if (path.startsWith('/users')) await renderUsers();
+    else if (path.startsWith('/picks')) await renderPicks();
     else if (path.startsWith('/registration')) await renderRegistration();
     else if (path.startsWith('/tournaments')) await renderTournaments();
     else if (path.startsWith('/ops')) await renderOps();

@@ -479,14 +479,6 @@ module.exports = {
       autoPick: { playerName: '兹韦列夫', rank: 3 }
     });
   },
-  grantReviveCard() {
-    return ok({
-      ok: true,
-      card: enrichCards([
-        { id: 'rc-mock-2', label: '{1000}_{QF}_{0.8}', level: 1000, maxRound: 'QF', eta: 0.8, status: 'available' }
-      ])[0]
-    });
-  },
   getSeasonCalendar(season) {
     const y = Number(season) || 2026;
     return ok({

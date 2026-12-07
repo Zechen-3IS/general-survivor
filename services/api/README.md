@@ -10,7 +10,7 @@
 | 能力 | 路径 |
 |------|------|
 | 总览 | `GET /admin/overview` |
-| 用户 | `GET/PATCH /admin/users…`、代发复活符 |
+| 用户 | `GET/PATCH /admin/users…` |
 | 报名调剂 | `GET /admin/slots`、`…/registration`、`POST …/allocate`、`POST /admin/entries/register` |
 | 全年模拟 | `POST /admin/dev/sim-season` 或 `python -m scripts.sim_season` |
 | 每轮 S/P | `PUT /admin/tournaments/{id}/days` |

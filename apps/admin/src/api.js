@@ -72,8 +72,6 @@ export const Admin = {
   user: (id) => api(`/admin/users/${id}`),
   patchUser: (id, body) =>
     api(`/admin/users/${id}`, { method: 'PATCH', body }),
-  grantCard: (id, body) =>
-    api(`/admin/users/${id}/revive-cards`, { method: 'POST', body }),
   forceEntry: (userId, entryId, status) =>
     api(`/admin/users/${userId}/entries/${entryId}/force-status`, {
       method: 'POST',
@@ -92,11 +90,29 @@ export const Admin = {
     api(
       `/admin/slots/${encodeURIComponent(slotId)}/allocate/preview?tour=${encodeURIComponent(tour)}`
     ),
-  allocate: (slotId, tour = 'ATP', dryRun = false) =>
+  allocate: (slotId, tour = 'ATP', dryRun = false, force = false) =>
     api(
       `/admin/slots/${encodeURIComponent(slotId)}/allocate?tour=${encodeURIComponent(tour)}`,
-      { method: 'POST', body: { dryRun } }
+      { method: 'POST', body: { dryRun, force } }
     ),
+  closeRegistration: (slotId, body = { allocate: true }) =>
+    api(`/admin/slots/${encodeURIComponent(slotId)}/close-registration`, {
+      method: 'POST',
+      body
+    }),
+  openRegistration: (slotId) =>
+    api(`/admin/slots/${encodeURIComponent(slotId)}/open-registration`, {
+      method: 'POST',
+      body: {}
+    }),
+  picks: ({ tournamentId = '', userId = '', slotId = '', limit = 500 } = {}) => {
+    const q = new URLSearchParams();
+    if (tournamentId) q.set('tournamentId', tournamentId);
+    if (userId) q.set('userId', String(userId));
+    if (slotId) q.set('slotId', slotId);
+    q.set('limit', String(limit));
+    return api(`/admin/picks?${q}`);
+  },
   registerUser: (body) =>
     api('/admin/entries/register', { method: 'POST', body }),
   tournamentEntries: (id) =>

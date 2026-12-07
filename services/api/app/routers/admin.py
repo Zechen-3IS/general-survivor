@@ -13,7 +13,6 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core.db import get_db
 from app.core.security import get_admin_user
-from app.domain.card_display import enrich_card_dict
 from app.domain.entry_ops import (
     admin_register_user,
     apply_allocation,
@@ -21,23 +20,39 @@ from app.domain.entry_ops import (
     preview_allocation,
     registration_board,
 )
-from app.domain.revive import card_label, grant_revive_card, list_user_cards
-from app.models import CalendarSlot, Entry, Match, ReviveCard, Tournament, TournamentDay, User
+from app.domain.revive import list_user_cards
+from app.models import (
+    CalendarSlot,
+    DailyPick,
+    DayResult,
+    Entry,
+    Match,
+    Tournament,
+    TournamentDay,
+    User,
+)
 from app.serializers import entry_to_dict, tournament_to_dict, user_to_dict
 
 router = APIRouter(prefix="/admin", tags=["admin"])
+
+
+def _match_player_name(db: Session, match_id: Optional[str], player_id: Optional[str]) -> str:
+    if not match_id or not player_id:
+        return ""
+    m = db.get(Match, match_id)
+    if not m:
+        return player_id
+    if m.player_a_id == player_id:
+        return m.player_a_name or player_id
+    if m.player_b_id == player_id:
+        return m.player_b_name or player_id
+    return player_id
 
 
 class PatchUserBody(BaseModel):
     nickname: Optional[str] = None
     wallet: Optional[float] = None
     role: Optional[str] = None
-
-
-class GrantCardBody(BaseModel):
-    level: int = 1000
-    maxRound: str = "QF"
-    eta: float = Field(default=0.8, ge=0.8, le=0.8)
 
 
 class DayRowBody(BaseModel):
@@ -65,6 +80,12 @@ class AdminRegisterBody(BaseModel):
 
 class AllocateBody(BaseModel):
     dryRun: bool = False
+    force: bool = False
+
+
+class CloseRegistrationBody(BaseModel):
+    allocate: bool = True
+    tours: List[str] = Field(default_factory=lambda: ["ATP", "WTA"])
 
 
 @router.get("/overview")
@@ -128,10 +149,37 @@ def get_user(user_id: int, admin: User = Depends(get_admin_user), db: Session = 
     entry_rows = []
     for e in entries:
         t = db.get(Tournament, e.tournament_id)
+        picks = list(
+            db.scalars(
+                select(DailyPick)
+                .where(DailyPick.entry_id == e.id)
+                .order_by(DailyPick.day_index.asc())
+            )
+        )
+        results = {
+            r.day_index: r
+            for r in db.scalars(select(DayResult).where(DayResult.entry_id == e.id))
+        }
+        pick_rows = []
+        for p in picks:
+            r = results.get(p.day_index)
+            pick_rows.append(
+                {
+                    "dayIndex": p.day_index,
+                    "mainPlayerId": p.main_player_id,
+                    "mainPlayerName": _match_player_name(db, p.main_match_id, p.main_player_id),
+                    "altPlayerId": p.alt_player_id,
+                    "altPlayerName": _match_player_name(db, p.alt_match_id, p.alt_player_id),
+                    "locked": bool(p.locked),
+                    "outcome": r.outcome if r else "",
+                    "effectivePlayerName": (r.effective_player_name if r else "") or "",
+                }
+            )
         entry_rows.append(
             {
                 **entry_to_dict(e, t.name if t else ""),
                 "tour": t.tour if t else "",
+                "picks": pick_rows,
             }
         )
     return {
@@ -139,6 +187,90 @@ def get_user(user_id: int, admin: User = Depends(get_admin_user), db: Session = 
         "entries": entry_rows,
         "reviveCards": list_user_cards(db, user.id),
     }
+
+
+@router.get("/picks")
+def admin_list_picks(
+    tournamentId: Optional[str] = Query(default=None),
+    userId: Optional[int] = Query(default=None),
+    slotId: Optional[str] = Query(default=None),
+    limit: int = Query(default=500, ge=1, le=2000),
+    admin: User = Depends(get_admin_user),
+    db: Session = Depends(get_db),
+):
+    """全站选人总览：主选 / 备选 / 锁定 / 结算结果。"""
+    _ = admin
+    entry_q = select(Entry)
+    if userId is not None:
+        entry_q = entry_q.where(Entry.user_id == userId)
+    if tournamentId:
+        entry_q = entry_q.where(Entry.tournament_id == tournamentId)
+    elif slotId:
+        tour_ids = list(
+            db.scalars(select(Tournament.id).where(Tournament.slot_id == slotId))
+        )
+        if not tour_ids:
+            return {"picks": [], "total": 0}
+        entry_q = entry_q.where(Entry.tournament_id.in_(tour_ids))
+    entries = list(db.scalars(entry_q.order_by(Entry.id.asc()).limit(limit)))
+    if not entries:
+        return {"picks": [], "total": 0}
+
+    entry_ids = [e.id for e in entries]
+    users = {
+        u.id: u
+        for u in db.scalars(
+            select(User).where(User.id.in_({e.user_id for e in entries}))
+        )
+    }
+    tours = {
+        t.id: t
+        for t in db.scalars(
+            select(Tournament).where(Tournament.id.in_({e.tournament_id for e in entries}))
+        )
+    }
+    picks = list(
+        db.scalars(
+            select(DailyPick)
+            .where(DailyPick.entry_id.in_(entry_ids))
+            .order_by(DailyPick.entry_id.asc(), DailyPick.day_index.asc())
+        )
+    )
+    results = {
+        (r.entry_id, r.day_index): r
+        for r in db.scalars(select(DayResult).where(DayResult.entry_id.in_(entry_ids)))
+    }
+    entry_by_id = {e.id: e for e in entries}
+    rows = []
+    for p in picks:
+        e = entry_by_id.get(p.entry_id)
+        if not e:
+            continue
+        u = users.get(e.user_id)
+        t = tours.get(e.tournament_id)
+        r = results.get((p.entry_id, p.day_index))
+        rows.append(
+            {
+                "entryId": e.id,
+                "userId": e.user_id,
+                "nickname": u.nickname if u else f"用户{e.user_id}",
+                "tournamentId": e.tournament_id,
+                "tournamentName": t.name if t else e.tournament_id,
+                "tour": t.tour if t else "",
+                "entryStatus": e.status,
+                "dayIndex": p.day_index,
+                "mainPlayerId": p.main_player_id,
+                "mainPlayerName": _match_player_name(db, p.main_match_id, p.main_player_id),
+                "altPlayerId": p.alt_player_id or "",
+                "altPlayerName": _match_player_name(db, p.alt_match_id, p.alt_player_id),
+                "locked": bool(p.locked),
+                "submittedAtMs": int(p.submitted_at_ms or 0),
+                "outcome": r.outcome if r else "",
+                "effectivePlayerName": (r.effective_player_name if r else "") or "",
+                "points": float(r.points) if r else None,
+            }
+        )
+    return {"picks": rows, "total": len(rows)}
 
 
 @router.patch("/users/{user_id}")
@@ -173,35 +305,6 @@ def patch_user(
     db.commit()
     db.refresh(user)
     return {"ok": True, "user": user_to_dict(user)}
-
-
-@router.post("/users/{user_id}/revive-cards")
-def admin_grant_card_to_user(
-    user_id: int,
-    body: GrantCardBody,
-    admin: User = Depends(get_admin_user),
-    db: Session = Depends(get_db),
-):
-    _ = admin
-    user = db.get(User, user_id)
-    if not user:
-        raise HTTPException(status_code=404, detail="用户不存在")
-    card = grant_revive_card(
-        db, user.id, level=body.level, max_round=body.maxRound, eta=body.eta
-    )
-    return {
-        "ok": True,
-        "card": enrich_card_dict(
-            {
-                "id": card.id,
-                "label": card.label or card_label(card.level, card.max_round, card.eta),
-                "level": card.level,
-                "maxRound": card.max_round,
-                "eta": card.eta,
-                "status": card.status,
-            }
-        ),
-    }
 
 
 @router.post("/users/{user_id}/entries/{entry_id}/force-status")
@@ -396,7 +499,9 @@ def admin_allocate(
     if not db.get(CalendarSlot, slot_id):
         raise HTTPException(status_code=404, detail="赛历时段不存在")
     try:
-        return apply_allocation(db, slot_id, tour.upper(), dry_run=body.dryRun)
+        return apply_allocation(
+            db, slot_id, tour.upper(), dry_run=body.dryRun, force=body.force
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -414,9 +519,68 @@ def admin_allocate_preview(
     if not db.get(CalendarSlot, slot_id):
         raise HTTPException(status_code=404, detail="赛历时段不存在")
     try:
-        return apply_allocation(db, slot_id, tour.upper(), dry_run=True)
+        return apply_allocation(db, slot_id, tour.upper(), dry_run=True, force=True)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/slots/{slot_id}/close-registration")
+def admin_close_registration(
+    slot_id: str,
+    body: CloseRegistrationBody,
+    admin: User = Depends(get_admin_user),
+    db: Session = Depends(get_db),
+):
+    """结束该时段报名；可选立刻对 ATP/WTA 强制执行调剂。"""
+    _ = admin
+    slot = db.get(CalendarSlot, slot_id)
+    if not slot:
+        raise HTTPException(status_code=404, detail="赛历时段不存在")
+    slot.registration_closed = True
+    db.commit()
+
+    allocations = []
+    if body.allocate:
+        for raw in body.tours or ["ATP", "WTA"]:
+            line = (raw or "").upper()
+            if line not in ("ATP", "WTA"):
+                allocations.append({"tour": raw, "ok": False, "reason": "tour 须为 ATP 或 WTA"})
+                continue
+            try:
+                payload = apply_allocation(db, slot_id, line, dry_run=False, force=True)
+                allocations.append(
+                    {
+                        "tour": line,
+                        "ok": True,
+                        "n": payload.get("n"),
+                        "applied": len(payload.get("applied") or []),
+                    }
+                )
+            except ValueError as exc:
+                allocations.append({"tour": line, "ok": False, "reason": str(exc)})
+
+    return {
+        "ok": True,
+        "slotId": slot_id,
+        "registrationClosed": True,
+        "allocations": allocations,
+    }
+
+
+@router.post("/slots/{slot_id}/open-registration")
+def admin_open_registration(
+    slot_id: str,
+    admin: User = Depends(get_admin_user),
+    db: Session = Depends(get_db),
+):
+    """重新开放该时段报名（不撤销已执行的调剂结果）。"""
+    _ = admin
+    slot = db.get(CalendarSlot, slot_id)
+    if not slot:
+        raise HTTPException(status_code=404, detail="赛历时段不存在")
+    slot.registration_closed = False
+    db.commit()
+    return {"ok": True, "slotId": slot_id, "registrationClosed": False}
 
 
 @router.post("/entries/register")
