@@ -158,15 +158,4 @@ export const Admin = {
         ...body
       }
     }),
-  simRegistration: (body = {}) =>
-    api('/admin/dev/sim-registration-reassign', {
-      method: 'POST',
-      body: {
-        users: 120,
-        tour: 'ATP',
-        seed: 2026,
-        acceptReassignRatio: 0.65,
-        ...body
-      }
-    })
 };

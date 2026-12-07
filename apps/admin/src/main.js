@@ -558,14 +558,6 @@ async function renderRegistration() {
             ${(board.notes || []).map((n) => `<p class="muted" style="margin-top:8px">${esc(n)}</p>`).join('')}`
           : ''
       }
-      <div class="sim-box">
-        <p class="title">压力模拟 · 堆报名 → 调剂 + 资格赛</p>
-        <p class="muted" style="margin:0 0 10px">对当前时段/性别线批量造号并执行调剂（推荐 2026-02-09 周：鹿特丹 / 布宜诺斯艾利斯 / 达拉斯）。</p>
-        <div class="row">
-          <label>人数 <input id="sim-users" type="number" class="narrow" value="120" min="20" max="500" /></label>
-          <button class="btn ghost" id="reg-sim">跑模拟</button>
-        </div>
-      </div>
     </div>
     <div class="panel">
       <h2>代报名</h2>
@@ -763,37 +755,6 @@ async function renderRegistration() {
       }
     };
   }
-
-  document.getElementById('reg-sim').onclick = async () => {
-    if (!slotId) {
-      err.hidden = false;
-      err.textContent = '请先选择时段';
-      return;
-    }
-    if (!confirm(`确认对 ${slotId} / ${tourLine} 跑报名压力模拟？将造号并执行调剂。`)) return;
-    msg.hidden = true;
-    err.hidden = true;
-    const users = Number(document.getElementById('sim-users').value) || 120;
-    logEl.style.display = 'block';
-    logEl.textContent = '模拟进行中…';
-    try {
-      const res = await Admin.simRegistration({
-        users,
-        tour: tourLine,
-        slotId,
-        seed: 20260209
-      });
-      logEl.textContent = JSON.stringify(res, null, 2);
-      const sm = res.summary || {};
-      msg.hidden = false;
-      msg.textContent = `模拟完成：调剂 ${sm.reassignedN ?? 0} · 资格赛 ${sm.qualifyingN ?? 0}`;
-      setTimeout(render, 600);
-    } catch (ex) {
-      err.hidden = false;
-      err.textContent = ex.message;
-      logEl.textContent = ex.message;
-    }
-  };
 
   wireLogout();
 }
