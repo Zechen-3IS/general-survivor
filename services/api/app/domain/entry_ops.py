@@ -27,6 +27,128 @@ def _is_gs_or_1000_level(level: str) -> bool:
     return normalize_level(level) in ("GS", "1000")
 
 
+OPEN_PLAY_HINT = "本站不开放报名，全民可参赛：首日选人即视为参赛"
+
+
+def registration_policy_closed(
+    tour: Tournament, *, db: Session | None = None
+) -> tuple[bool, str]:
+    """政策层是否不开放正式报名（与管理员截止、赛程状态无关）。
+
+    大满贯 / 1000、以及同周同性别仅一站时，不开放报名；
+    此类站点改为「开放选人」：首日选人即参赛。
+    """
+    if not tour:
+        return True, "赛事不存在"
+    if _is_gs_or_1000_level(tour.level or ""):
+        return True, "大满贯与 1000 赛不开放报名"
+    if db is not None and tour.slot_id and tour.tour:
+        peers = tours_in_slot_line(db, tour.slot_id, (tour.tour or "").upper())
+        if len(peers) < 2:
+            return True, "同周同性别仅一站时不开放报名"
+    elif db is None:
+        # 无 DB 时无法判断并行场次，保守视为政策关闭
+        return True, "同周同性别仅一站时不开放报名"
+    return False, ""
+
+
+def tournament_is_open_play(
+    tour: Tournament,
+    *,
+    today=None,
+    db: Session | None = None,
+) -> tuple[bool, str]:
+    """不开放正式报名的站：是否仍允许凭首日选人参赛。"""
+    from datetime import date as _date
+
+    today = today or _date.today()
+    if not tour:
+        return False, "赛事不存在"
+    if tour.end_date and tour.end_date < today:
+        return False, "赛事已结束"
+    closed, reason = registration_policy_closed(tour, db=db)
+    if not closed:
+        return False, ""
+    return True, reason or OPEN_PLAY_HINT
+
+
+def _open_play_first_day_window_open(db: Session, tournament: Tournament) -> bool:
+    """首日选人窗口是否仍开放：尚无更后比赛日、或首日仍有未完赛场次。"""
+    day_index = _day_index_for(db, tournament.id, "main")
+    matches = list(
+        db.scalars(select(Match).where(Match.tournament_id == tournament.id))
+    )
+    if not matches:
+        # 赛程未到：允许预创建，待有场次再选
+        return True
+    first_day = [m for m in matches if int(m.day_index) == int(day_index)]
+    later = [m for m in matches if int(m.day_index) > int(day_index)]
+    if not first_day:
+        return True
+    first_open = any((m.status or "") != "finished" for m in first_day)
+    if first_open:
+        return True
+    # 首日全部完赛且已有后续日 → 错过参赛窗口
+    return not later
+
+
+def ensure_open_play_entry(
+    db: Session,
+    *,
+    user: User,
+    tournament: Tournament,
+    today=None,
+) -> Entry:
+    """开放选人站：若尚无存活对局，则创建正赛 entry（首日选人即参赛）。"""
+    from datetime import date as _date
+
+    today = today or _date.today()
+    ok, reason = tournament_is_open_play(tournament, today=today, db=db)
+    if not ok:
+        raise ValueError(reason or "本站不可凭选人参赛")
+
+    existing = db.scalar(
+        select(Entry).where(
+            Entry.user_id == user.id,
+            Entry.tournament_id == tournament.id,
+            Entry.status == "alive",
+        )
+    )
+    if existing:
+        return existing
+
+    if tournament.start_date and tournament.start_date > today:
+        raise ValueError("尚未开赛，请于本站首日选人参赛")
+
+    if not _open_play_first_day_window_open(db, tournament):
+        raise ValueError("已过首日选人窗口，本站未参赛")
+
+    block = same_week_same_tour_block_reason(
+        db, user_id=user.id, tournament=tournament
+    )
+    if block:
+        raise ValueError(block)
+
+    now = int(time.time() * 1000)
+    day_index = _day_index_for(db, tournament.id, "main")
+    entry = Entry(
+        id=f"entry-{uuid.uuid4().hex[:12]}",
+        user_id=user.id,
+        tournament_id=tournament.id,
+        draw="main",
+        status="alive",
+        day_index=day_index,
+        revive_used=False,
+        accept_reassign=False,
+        original_tournament_id=tournament.id,
+        registered_at_ms=now,
+    )
+    db.add(entry)
+    tournament.entry_count = int(tournament.entry_count or 0) + 1
+    db.flush()
+    return entry
+
+
 def tournament_accepts_registration(
     tour: Tournament,
     *,
@@ -38,6 +160,7 @@ def tournament_accepts_registration(
 
     政策：大满贯与 1000 赛不开放报名；同周同性别线仅一站时亦不开放；
     仅当同周同性别有多站并行时，非 GS/1000 的站点可报名。
+    不开放报名 ≠ 不可参赛：见 tournament_is_open_play / ensure_open_play_entry。
     """
     from datetime import date as _date
 
@@ -53,18 +176,9 @@ def tournament_accepts_registration(
         if slot is not None and bool(getattr(slot, "registration_closed", False)):
             return False, "本时段报名已截止"
 
-    # 大满贯 / 1000：永不开放玩家报名
-    if _is_gs_or_1000_level(tour.level or ""):
-        return False, "大满贯与 1000 赛不开放报名"
-
-    # 同周同性别须多站并行才开放报名
-    if db is not None and tour.slot_id and tour.tour:
-        peers = tours_in_slot_line(db, tour.slot_id, (tour.tour or "").upper())
-        if len(peers) < 2:
-            return False, "同周同性别仅一站时不开放报名"
-    elif db is None:
-        # 无 DB 时无法判断并行场次，保守拒绝
-        return False, "同周同性别仅一站时不开放报名"
+    policy_closed, policy_reason = registration_policy_closed(tour, db=db)
+    if policy_closed:
+        return False, policy_reason
 
     if tour.start_date and tour.start_date <= today and tour.end_date and today <= tour.end_date:
         return True, ""
@@ -121,12 +235,19 @@ def entry_board_publish_state(
     报名截止（与调剂窗口起点一致：开赛前 days_before 天）之前不展示；
     同周同性别线仍有 pending（待分签）时不展示；
     两者都满足后，统一公示本站正赛与资格赛名单。
+
+    开放选人站（不开放正式报名）无调剂：名单随首日选人即时公示。
     """
     from datetime import date as _date, timedelta
 
     today = today or _date.today()
     if not tournament:
         return False, "赛事不存在"
+
+    open_play, _ = tournament_is_open_play(tournament, today=today, db=db)
+    if open_play or registration_policy_closed(tournament, db=db)[0]:
+        # 政策不开放报名的站无调剂窗口；已结束站也直接公示历史名单
+        return True, ""
 
     line = (tournament.tour or "").upper()
     tours = (
@@ -211,6 +332,36 @@ def _specs(tours: List[Tournament]) -> List[TourSpec]:
         )
         for t in tours
     ]
+
+
+def live_candidate_capacity_for_tournament(
+    db: Session, tour: Tournament
+) -> tuple[int, int, float]:
+    """按当前本线存活报名人数即时计算本站正赛候选容量。
+
+    返回 (c_i, 本线报名总数 n, α_i)。
+    开放报名、同周多站时：c_i = min(⌊α_i n⌋, m_i)；否则回退库内字段。
+    """
+    if not tour or not tour.slot_id or not tour.tour:
+        return int(tour.candidate_capacity or 0), int(tour.entry_count or 0), 0.0
+    line = tours_in_slot_line(db, tour.slot_id, (tour.tour or "").upper())
+    if not line:
+        line = [tour]
+    specs = _specs(line)
+    n = 0
+    for t in line:
+        n += int(
+            db.scalar(
+                select(func.count())
+                .select_from(Entry)
+                .where(Entry.tournament_id == t.id, Entry.status == "alive")
+            )
+            or 0
+        )
+    c_map, alpha, _m = compute_candidate_capacities(specs, n)
+    c = int(c_map.get(tour.id, tour.candidate_capacity or 0))
+    a = float(alpha.get(tour.id, 0.0))
+    return c, int(n), a
 
 
 def _rank_points(db: Session, user_id: int, *, tour: str = "ATP") -> float:

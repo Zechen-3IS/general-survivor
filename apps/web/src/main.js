@@ -450,9 +450,15 @@ async function renderTournament(params) {
       /不开放报名|全民可参赛|首日选人/.test(String(t.registerBlockedReason || t.openPlayHint || ''))
     );
     const headCount = t.entryCount ?? entryTotal;
+    // 开放报名站：分母用按 α 动态算的正赛候选容量，不用写死的正赛容量 m_i
+    const candidateCap =
+      t.candidateCapacity ?? t.liveCandidateCapacity ?? t.capacity ?? '—';
+    const lineAlive = t.lineAliveCount;
     const headCountLabel = openPlay
       ? `参赛 ${esc(headCount ?? 0)} 人`
-      : `报名 ${esc(headCount ?? 0)} / ${esc(t.capacity ?? '—')}`;
+      : `报名 ${esc(headCount ?? 0)} / 正赛候选 ${esc(candidateCap)}${
+          typeof lineAlive === 'number' ? ` · 本线共 ${esc(lineAlive)} 人` : ''
+        }`;
     const boardMeta = boardPublished
       ? openPlay
         ? `${entryTotal} 人参赛`

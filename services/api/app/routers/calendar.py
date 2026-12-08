@@ -137,7 +137,7 @@ def calendar_slots(db: Session = Depends(get_db), user: Optional[User] = Depends
             tournaments_src, slot = _nearest_week_tournaments(db, today=today)
 
     if not slot:
-        # 避免首页因空库报 404 被小程序当成“连不上”
+        # 避免首页因空库报 404 被前端当成“连不上”
         return {
             "slot": {
                 "id": "",
@@ -232,11 +232,26 @@ def tournament_detail(
     from datetime import date as _date
 
     from app.domain.entry_ops import (
+        OPEN_PLAY_HINT,
+        live_candidate_capacity_for_tournament,
+        registration_policy_closed,
         same_week_same_tour_block_reason,
         tournament_accepts_registration,
+        tournament_is_open_play,
     )
 
-    can_reg, reg_reason = tournament_accepts_registration(t, today=_date.today())
+    today = _date.today()
+    can_reg, reg_reason = tournament_accepts_registration(t, today=today, db=db)
+    open_play, _ = tournament_is_open_play(t, today=today, db=db)
+    # 政策层不开放正式报名（GS/1000/独站）：展示用，与是否已参赛/是否已结束无关
+    no_formal_reg, _ = registration_policy_closed(t, db=db)
+    # 开放报名站：正赛候选容量按当前本线报名即时重算（勿用物化时的写死值）
+    if not no_formal_reg:
+        live_c, line_n, live_alpha = live_candidate_capacity_for_tournament(db, t)
+        payload["candidateCapacity"] = live_c
+        payload["lineAliveCount"] = line_n
+        payload["alpha"] = live_alpha
+        payload["mainDrawCapacity"] = int(t.capacity or 0)
     already = None
     line_block = ""
     if user:
@@ -251,16 +266,33 @@ def tournament_detail(
             line_block = same_week_same_tour_block_reason(
                 db, user_id=user.id, tournament=t
             )
+    payload["noFormalRegistration"] = bool(no_formal_reg)
     if already:
         payload["canRegister"] = False
-        payload["registerBlockedReason"] = "你已报名本站"
+        payload["registerBlockedReason"] = (
+            "你已参赛本站" if no_formal_reg else "你已报名本站"
+        )
+        # 展示仍按开放选人站处理，避免已参赛后退化成「报名 n / 128」
+        payload["openPlay"] = bool(no_formal_reg)
+        payload["openPlayHint"] = OPEN_PLAY_HINT if no_formal_reg else ""
+        payload["canEnterByPick"] = False
     elif line_block:
         payload["canRegister"] = False
         payload["registerBlockedReason"] = line_block
+        payload["openPlay"] = bool(no_formal_reg or open_play)
+        payload["openPlayHint"] = OPEN_PLAY_HINT if (no_formal_reg or open_play) else ""
+        payload["canEnterByPick"] = False
     else:
         payload["canRegister"] = can_reg
         payload["registerBlockedReason"] = "" if can_reg else (reg_reason or "")
-    if t.start_date and t.start_date > _date.today():
+        payload["openPlay"] = bool(open_play or no_formal_reg)
+        if no_formal_reg or open_play:
+            payload["registerBlockedReason"] = OPEN_PLAY_HINT
+            payload["openPlayHint"] = OPEN_PLAY_HINT
+        else:
+            payload["openPlayHint"] = ""
+        payload["canEnterByPick"] = bool(open_play)
+    if t.start_date and t.start_date > today:
         payload["earlyRegister"] = True
         payload["allocateHint"] = ""
     else:
