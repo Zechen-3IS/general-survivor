@@ -17,6 +17,9 @@ from sqlalchemy.orm import Session
 from app.crawl.live_tennis_draw import (
     ALL_ROUND_ORDER as QIU_ROUND_ORDER,
     QiuMatch,
+    doubles_section_for_tour,
+    fetch_doubles_matches,
+    fetch_draw_html,
     fetch_singles_matches,
     section_for_tour,
 )
@@ -173,6 +176,21 @@ def _assign_day_indices(
     return out
 
 
+def _assign_doubles_day_indices(matches: Sequence[QiuMatch]) -> Dict[str, int]:
+    """双打按签表轮次顺序映射 Day1..n（与 doubles_score_ladder 对齐）。"""
+    from app.crawl.live_tennis_draw import ROUND_ORDER
+
+    present = sorted(
+        {(m.round_abbr or "").upper() for m in matches},
+        key=lambda r: ROUND_ORDER.index(r) if r in ROUND_ORDER else 99,
+    )
+    round_day = {r: i + 1 for i, r in enumerate(present)}
+    return {
+        m.competition_id: int(round_day.get((m.round_abbr or "").upper(), 1))
+        for m in matches
+    }
+
+
 def upsert_matches_from_qiu(
     db: Session,
     t: Tournament,
@@ -180,6 +198,7 @@ def upsert_matches_from_qiu(
     *,
     replace: bool = True,
     zh_overlay: Optional[Dict[str, str]] = None,
+    discipline: Optional[str] = None,
 ) -> dict:
     days = list(
         db.scalars(
@@ -188,9 +207,36 @@ def upsert_matches_from_qiu(
             .order_by(TournamentDay.t.asc())
         )
     )
+    disc = (discipline or "").lower()
+    if not disc and matches:
+        disc = (getattr(matches[0], "discipline", None) or "singles").lower()
+    if not disc:
+        disc = "singles"
+
     if replace:
-        stale = list(db.scalars(select(Match).where(Match.tournament_id == t.id)))
-        db.execute(delete(Match).where(Match.tournament_id == t.id))
+        if disc == "doubles":
+            stale_q = select(Match).where(
+                Match.tournament_id == t.id,
+                Match.discipline == "doubles",
+            )
+            del_q = delete(Match).where(
+                Match.tournament_id == t.id,
+                Match.discipline == "doubles",
+            )
+        else:
+            # 单打：含历史未写 discipline 的行
+            from sqlalchemy import or_
+
+            stale_q = select(Match).where(
+                Match.tournament_id == t.id,
+                or_(Match.discipline == "singles", Match.discipline.is_(None), Match.discipline == ""),
+            )
+            del_q = delete(Match).where(
+                Match.tournament_id == t.id,
+                or_(Match.discipline == "singles", Match.discipline.is_(None), Match.discipline == ""),
+            )
+        stale = list(db.scalars(stale_q))
+        db.execute(del_q)
         db.flush()
         for row in stale:
             try:
@@ -199,7 +245,10 @@ def upsert_matches_from_qiu(
                 pass
 
     overlay = zh_overlay or {}
-    day_map = _assign_day_indices(days, matches)
+    if disc == "doubles":
+        day_map = _assign_doubles_day_indices(matches)
+    else:
+        day_map = _assign_day_indices(days, matches)
     n = 0
     by_day: Dict[int, int] = defaultdict(int)
     for m in matches:
@@ -218,11 +267,16 @@ def upsert_matches_from_qiu(
             a_zh = m.player_a_name
         if m.player_b_name and m.player_b_name != m.player_b_name_en:
             b_zh = m.player_b_name
-        hint = (
-            round_label_zh_relative(m.round_abbr, [d.round_label for d in days])
-            or round_label_zh(m.round_abbr)
-            or m.round_abbr
-        )
+        a2_zh = getattr(m, "player_a2_name", "") or ""
+        b2_zh = getattr(m, "player_b2_name", "") or ""
+        if disc == "doubles":
+            hint = round_label_zh(m.round_abbr) or m.round_abbr
+        else:
+            hint = (
+                round_label_zh_relative(m.round_abbr, [d.round_label for d in days])
+                or round_label_zh(m.round_abbr)
+                or m.round_abbr
+            )
         row = Match(
             id=mid,
             tournament_id=t.id,
@@ -230,13 +284,23 @@ def upsert_matches_from_qiu(
             court=m.court or "",
             status=m.status,
             start_hint=hint,
+            discipline=disc,
             player_a_id=m.player_a_id,
             player_a_name=a_zh,
             player_a_rank=player_world_rank(m.player_a_id, a_zh),
             player_b_id=m.player_b_id,
             player_b_name=b_zh,
             player_b_rank=player_world_rank(m.player_b_id, b_zh),
+            player_a2_id=(getattr(m, "player_a2_id", None) or None) or None,
+            player_a2_name=a2_zh or None,
+            player_b2_id=(getattr(m, "player_b2_id", None) or None) or None,
+            player_b2_name=b2_zh or None,
+            team_a_id=(getattr(m, "team_a_id", None) or None) or None,
+            team_b_id=(getattr(m, "team_b_id", None) or None) or None,
             winner_player_id=m.winner_player_id if m.status == "finished" else None,
+            winner_team_id=(
+                getattr(m, "winner_team_id", None) if m.status == "finished" and disc == "doubles" else None
+            ),
             score_text=m.score_text or "",
             source=REAL_MATCH_SOURCE,
             last_synced_at_ms=int(time.time() * 1000),
@@ -253,6 +317,7 @@ def upsert_matches_from_qiu(
         "finished": sum(1 for m in matches if m.status == "finished"),
         "zhMapped": len(overlay),
         "source": REAL_MATCH_SOURCE,
+        "discipline": disc,
     }
 
 
@@ -312,6 +377,7 @@ def replay_sim_entries_with_real_matches(
             )
         )
     )
+    matches = [m for m in matches if (m.discipline or "singles").lower() != "doubles"]
     if not matches:
         raise ValueError("无丘网真实对阵：请先同步赛程（不能用示意场次选人）")
     by_day: Dict[int, List[Match]] = defaultdict(list)
@@ -1016,12 +1082,14 @@ def sync_and_replay_tournament(
     except Exception:  # noqa: BLE001
         zh_overlay = {}
 
+    html = fetch_draw_html(draw_id, year)
     matches = fetch_singles_matches(
         draw_id,
         year,
         tour=t.tour or "ATP",
         section=section_for_tour(t.tour or "ATP"),
         include_qualifying=include_qualifying,
+        html=html,
     )
     if not matches:
         raise ValueError(f"丘网签表未返回单打对阵（{draw_id}/{year}/{t.tour}）")
@@ -1035,8 +1103,28 @@ def sync_and_replay_tournament(
         year=year,
     )
     sync_info = upsert_matches_from_qiu(
-        db, t, matches, replace=True, zh_overlay=zh_overlay
+        db, t, matches, replace=True, zh_overlay=zh_overlay, discipline="singles"
     )
+    doubles_sync: dict = {"matches": 0}
+    try:
+        doubles = fetch_doubles_matches(
+            draw_id,
+            year,
+            tour=t.tour or "ATP",
+            section=doubles_section_for_tour(t.tour or "ATP"),
+            html=html,
+        )
+        if doubles:
+            doubles_sync = upsert_matches_from_qiu(
+                db,
+                t,
+                doubles,
+                replace=True,
+                zh_overlay=zh_overlay,
+                discipline="doubles",
+            )
+    except Exception:  # noqa: BLE001
+        doubles_sync = {"matches": 0, "error": "doubles sync skipped"}
     replay_info = replay_sim_entries_with_real_matches(
         db, t, seed=seed, max_entries=max_entries
     )
@@ -1046,9 +1134,11 @@ def sync_and_replay_tournament(
         "drawId": draw_id,
         "year": year,
         "section": section_for_tour(t.tour or "ATP"),
+        "doublesSection": doubles_section_for_tour(t.tour or "ATP"),
         "qualifyingMatches": n_qual,
         "schedule": schedule_info,
         "sync": sync_info,
+        "doublesSync": doubles_sync,
         "replay": replay_info,
         "pickMode": "sim-users-pick-from-qiu-draw-settle-by-real-winners",
     }
@@ -1074,9 +1164,15 @@ def build_tournament_board(db: Session, tournament_id: str, *, limit: int = 0) -
             .order_by(TournamentDay.t.asc())
         )
     )
-    matches = list(
-        db.scalars(select(Match).where(Match.tournament_id == tournament_id).order_by(Match.day_index.asc()))
-    )
+    matches = [
+        m
+        for m in db.scalars(
+            select(Match)
+            .where(Match.tournament_id == tournament_id)
+            .order_by(Match.day_index.asc())
+        )
+        if (m.discipline or "singles").lower() != "doubles"
+    ]
     entries = list(db.scalars(select(Entry).where(Entry.tournament_id == tournament_id)))
     # 公示名单：正赛在前，资格赛随后；同分按积分
     def _entry_sort_key(e: Entry):
@@ -1237,6 +1333,9 @@ def build_tournament_board(db: Session, tournament_id: str, *, limit: int = 0) -
         )
     main_count = sum(1 for e in board if (e.get("draw") or "").lower() == "main")
     qual_count = sum(1 for e in board if (e.get("draw") or "").lower() == "qual")
+    from app.domain.entry_ops import allocation_window_started
+
+    show_station = allocation_window_started(db, t)
     return {
         "tournament": {
             "id": t.id,
@@ -1256,9 +1355,11 @@ def build_tournament_board(db: Session, tournament_id: str, *, limit: int = 0) -
         "boardPublished": published,
         "boardPublishReason": publish_reason if not published else "",
         "entryTotal": entry_total if published else 0,
-        "registeredCount": entry_total,
-        "mainCount": main_count,
-        "qualCount": qual_count,
+        # 调剂开始前不暴露单站报名人数
+        "registeredCount": entry_total if show_station else None,
+        "showStationEntryCount": show_station,
+        "mainCount": main_count if published else None,
+        "qualCount": qual_count if published else None,
         "boardTruncated": bool(published and limit and limit > 0 and entry_total > len(board)),
         "needsSync": not has_real,
         "note": "",

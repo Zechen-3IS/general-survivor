@@ -8,7 +8,11 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.core.db import Base
-from app.domain.entry_ops import admin_register_user, entry_board_publish_state
+from app.domain.entry_ops import (
+    admin_register_user,
+    allocation_window_started,
+    entry_board_publish_state,
+)
 from app.domain.tournament_replay import build_tournament_board
 from app.models import CalendarSlot, Entry, Tournament, User
 
@@ -79,7 +83,12 @@ def test_board_hidden_while_pending_before_cutoff():
         board = build_tournament_board(db, t.id)
         assert board["boardPublished"] is False
         assert board["board"] == []
-        assert board["registeredCount"] == 1
+        assert board["showStationEntryCount"] is False
+        assert board["registeredCount"] is None
+        assert allocation_window_started(db, t, today=date.today()) is False
+        assert allocation_window_started(
+            db, t, today=start - timedelta(days=1)
+        ) is True
 
 
 def test_board_visible_after_allocate_and_cutoff():

@@ -321,6 +321,7 @@ def _day_players_all_consumed(db: Session, entry: Entry, day_index: int) -> bool
             )
         )
     )
+    matches = [m for m in matches if (m.discipline or "singles").lower() != "doubles"]
     from app.domain.official_ladder import is_qual_round_label
 
     draw = (entry.draw or "main").lower()

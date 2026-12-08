@@ -1,4 +1,4 @@
-"""丘网横签表解析：男单/女单对阵、比分、晋级关系。
+"""丘网横签表解析：单打/双打对阵、比分、晋级关系。
 
 数据源：https://www.live-tennis.cn/zh/draw/ajax/{drawId}/{year}/device/pc/horizontal/true
 """
@@ -27,11 +27,24 @@ QUAL_SECTION_FOR_TOUR = {
     "ATP": "QS",
     "WTA": "PS",
 }
+DOUBLES_SECTION_FOR_TOUR = {
+    "ATP": "MD",
+    "WTA": "WD",
+}
+
+
+def make_qiu_team_id(player_id_1: str, player_id_2: str = "") -> str:
+    ids = sorted(x for x in [(player_id_1 or "").strip(), (player_id_2 or "").strip()] if x)
+    if not ids:
+        return ""
+    if len(ids) == 1:
+        return ids[0]
+    return f"{ids[0]}+{ids[1]}"
 
 
 @dataclass
 class QiuMatch:
-    """丘网签表一场单打。"""
+    """丘网签表一场（单打或双打）。"""
 
     competition_id: str
     round_abbr: str
@@ -45,13 +58,23 @@ class QiuMatch:
     score_text: str
     status: str  # finished | in_progress | scheduled
     slot: int
-    section: str  # MS | WS
+    section: str  # MS | WS | MD | WD | …
     draw_id: str
     match_date: Optional[date] = None
     is_qualifying: bool = False
     court: str = ""
     round_desc: str = ""
     start_at_unix: Optional[int] = None
+    discipline: str = "singles"  # singles | doubles
+    player_a2_id: str = ""
+    player_a2_name: str = ""
+    player_a2_name_en: str = ""
+    player_b2_id: str = ""
+    player_b2_name: str = ""
+    player_b2_name_en: str = ""
+    team_a_id: str = ""
+    team_b_id: str = ""
+    winner_team_id: Optional[str] = None
 
 
 _FAKE_PLAYER_NAMES = frozenset(
@@ -153,14 +176,7 @@ def _strip_entry_sign(zh: str) -> str:
     return text.strip()
 
 
-def _parse_pname(cell: str) -> Optional[dict]:
-    m = re.search(
-        r'<pname data-id="([^"]*)" alt="([^"]*)">([\s\S]*?)</pname>',
-        cell,
-        flags=re.I,
-    )
-    if not m:
-        return None
+def _parse_pname_match(m: re.Match) -> Optional[dict]:
     en = unescape((m.group(2) or "").strip())
     zh = _strip_entry_sign(m.group(3))
     if not en and not zh:
@@ -178,6 +194,40 @@ def _parse_pname(cell: str) -> Optional[dict]:
     }
 
 
+def _parse_pname(cell: str) -> Optional[dict]:
+    m = re.search(
+        r'<pname data-id="([^"]*)" alt="([^"]*)">([\s\S]*?)</pname>',
+        cell,
+        flags=re.I,
+    )
+    if not m:
+        return None
+    return _parse_pname_match(m)
+
+
+def _parse_side(cell: str) -> List[dict]:
+    """一格内全部球员（单打 1 人，双打同格 2 人）。"""
+    out: List[dict] = []
+    seen = set()
+    for m in re.finditer(
+        r'<pname data-id="([^"]*)" alt="([^"]*)">([\s\S]*?)</pname>',
+        cell or "",
+        flags=re.I,
+    ):
+        p = _parse_pname_match(m)
+        if not p or p["id"] in seen:
+            continue
+        seen.add(p["id"])
+        out.append(p)
+    return out
+
+
+def _side_key(side: Optional[Sequence[dict]]) -> Tuple[str, ...]:
+    if not side:
+        return tuple()
+    return tuple(sorted(p["id"] for p in side if p and p.get("id")))
+
+
 def _parse_block_rows(block_html: str) -> List[List[dict]]:
     rows: List[List[dict]] = []
     for tr in re.findall(r"<tr>([\s\S]*?)</tr>", block_html):
@@ -190,7 +240,15 @@ def _parse_block_rows(block_html: str) -> List[List[dict]]:
             score = ""
             if "cDrawGridScore" in cls:
                 score = re.sub(r"<[^>]+>", "", inner).strip()
-            cells.append({"player": _parse_pname(inner), "score": score})
+            side = _parse_side(inner)
+            cells.append(
+                {
+                    "side": side,
+                    # 兼容旧字段：取首人
+                    "player": side[0] if side else None,
+                    "score": score,
+                }
+            )
         if cells:
             rows.append(cells)
     return rows
@@ -228,45 +286,46 @@ def _matches_from_rows(
             chunk = rows[start : start + span]
             if len(chunk) < span:
                 break
-            players: List[dict] = []
+            sides: List[List[dict]] = []
             seen = set()
             score = ""
-            next_players: List[dict] = []
+            next_sides: List[List[dict]] = []
             for row in chunk:
-                if c < len(row) and row[c]["player"]:
-                    p = row[c]["player"]
-                    if p["id"] not in seen:
-                        seen.add(p["id"])
-                        players.append(p)
+                if c < len(row) and row[c].get("side"):
+                    side = row[c]["side"]
+                    key = _side_key(side)
+                    if key and key not in seen:
+                        seen.add(key)
+                        sides.append(list(side))
                 if c + 1 < len(row):
                     if row[c + 1]["score"]:
                         score = row[c + 1]["score"]
-                    if row[c + 1]["player"]:
-                        next_players.append(row[c + 1]["player"])
-            if not players:
+                    if row[c + 1].get("side"):
+                        next_sides.append(list(row[c + 1]["side"]))
+            if not sides:
                 continue
-            pa = players[0]
-            pb = players[1] if len(players) > 1 else None
-            winner = None
-            ids = {pa["id"], pb["id"] if pb else None}
-            for np in next_players:
-                if np["id"] in ids:
-                    winner = np
+            sa = sides[0]
+            sb = sides[1] if len(sides) > 1 else None
+            winner_side = None
+            keys = {_side_key(sa), _side_key(sb) if sb else None}
+            for ns in next_sides:
+                if _side_key(ns) in keys:
+                    winner_side = ns
                     break
-            if winner is None and len(players) == 1 and next_players:
+            if winner_side is None and len(sides) == 1 and next_sides:
                 # 轮空晋级
-                winner = pa
+                winner_side = sa
             meta = classify_score_cell(score)
             out.append(
                 {
                     "round": label,
                     "slot": slot_base + start,
-                    "a": pa,
-                    "b": pb,
+                    "a": sa,
+                    "b": sb,
                     "score": meta["score"],
                     "court": meta["court"],
                     "start_at_unix": meta["unix"],
-                    "winner": winner,
+                    "winner": winner_side,
                 }
             )
     return out
@@ -285,14 +344,117 @@ def _split_section_bodies(html: str, section: str) -> List[str]:
     return bodies
 
 
-def parse_singles_matches(
+def _normalize_side(side) -> List[dict]:
+    """兼容旧结构（单 dict）与双打 side list。"""
+    if not side:
+        return []
+    if isinstance(side, dict):
+        return [side]
+    return [p for p in side if p]
+
+
+def _side_dedupe_key(m: dict) -> Tuple[str, Tuple[str, ...]]:
+    ids = []
+    for side in (_normalize_side(m.get("a")), _normalize_side(m.get("b"))):
+        ids.extend(p["id"] for p in side if p.get("id"))
+    return (m["round"], tuple(sorted(ids)))
+
+
+def _build_qiu_match(
+    m: dict,
+    *,
+    draw_id: str,
+    section: str,
+    discipline: str,
+) -> Optional[QiuMatch]:
+    sa = _normalize_side(m.get("a"))
+    sb = _normalize_side(m.get("b"))
+    if not sa:
+        return None
+    pa, pa2 = sa[0], (sa[1] if len(sa) > 1 else None)
+    bye = False
+    if not sb:
+        pb = {
+            "id": f"qiu-bye-{m['round']}-{m['slot']}",
+            "en": "BYE",
+            "zh": "轮空",
+        }
+        pb2 = None
+        bye = True
+    else:
+        pb, pb2 = sb[0], (sb[1] if len(sb) > 1 else None)
+        bye = (pb.get("zh") or "") in ("轮空", "BYE")
+
+    winner_side = _normalize_side(m.get("winner"))
+    team_a = make_qiu_team_id(pa["id"], pa2["id"] if pa2 else "")
+    team_b = make_qiu_team_id(pb["id"], pb2["id"] if pb2 else "")
+    winner_team = make_qiu_team_id(
+        winner_side[0]["id"],
+        winner_side[1]["id"] if len(winner_side) > 1 else "",
+    ) if winner_side else None
+    if winner_team and winner_team not in (team_a, team_b):
+        winner_team = None
+    wid = winner_side[0]["id"] if winner_side else None
+    if wid and wid not in (pa["id"], pb["id"], (pa2 or {}).get("id"), (pb2 or {}).get("id")):
+        wid = None
+
+    tennis = (m.get("score") or "").strip()
+    court = (m.get("court") or "").strip()
+    start_unix = m.get("start_at_unix")
+    if bye and not winner_team:
+        winner_team = team_a
+        wid = pa["id"]
+    status = (
+        "finished"
+        if bye
+        else resolve_live_status(
+            winner_id=wid or winner_team,
+            tennis_score=tennis,
+            start_unix=start_unix,
+        )
+    )
+    cid = f"{draw_id}-{section}-{m['round']}-{m['slot']}"
+    return QiuMatch(
+        competition_id=cid,
+        round_abbr=m["round"],
+        player_a_id=pa["id"],
+        player_a_name=pa["zh"],
+        player_a_name_en=pa["en"],
+        player_b_id=pb["id"],
+        player_b_name=pb["zh"],
+        player_b_name_en=pb["en"],
+        winner_player_id=wid if status == "finished" else None,
+        score_text=format_qiu_score(tennis),
+        status=status,
+        slot=int(m.get("slot") or 0),
+        section=section,
+        draw_id=draw_id,
+        round_desc=m["round"],
+        court=court,
+        start_at_unix=int(start_unix) if start_unix else None,
+        discipline=discipline,
+        player_a2_id=(pa2 or {}).get("id") or "",
+        player_a2_name=(pa2 or {}).get("zh") or "",
+        player_a2_name_en=(pa2 or {}).get("en") or "",
+        player_b2_id=(pb2 or {}).get("id") or "",
+        player_b2_name=(pb2 or {}).get("zh") or "",
+        player_b2_name_en=(pb2 or {}).get("en") or "",
+        team_a_id=team_a if discipline == "doubles" else "",
+        team_b_id=team_b if discipline == "doubles" else "",
+        winner_team_id=(winner_team if status == "finished" and discipline == "doubles" else None),
+    )
+
+
+def parse_draw_section_matches(
     html: str,
     *,
     draw_id: str,
     section: str,
+    discipline: str = "singles",
 ) -> List[QiuMatch]:
-    """从签表 HTML 解析指定分区（MS/WS）全部单打场次。"""
+    """从签表 HTML 解析指定分区场次（MS/WS/MD/WD…）。"""
     section = (section or "MS").upper()
+    disc = (discipline or "singles").lower()
     raw_rows: List[dict] = []
     for pi, body in enumerate(_split_section_bodies(html, section)):
         blocks = re.findall(
@@ -314,9 +476,7 @@ def parse_singles_matches(
 
     best: Dict[Tuple[str, Tuple[str, ...]], dict] = {}
     for m in raw_rows:
-        pa = (m["a"] or {}).get("id") or ""
-        pb = (m["b"] or {}).get("id") or ""
-        key = (m["round"], tuple(sorted(x for x in (pa, pb) if x)))
+        key = _side_dedupe_key(m)
         prev = best.get(key)
         if prev is None:
             best[key] = m
@@ -340,58 +500,9 @@ def parse_singles_matches(
 
     out: List[QiuMatch] = []
     for m in best.values():
-        pa = m["a"]
-        pb = m["b"]
-        if not pa:
-            continue
-        if not pb:
-            # 轮空：对手记为 BYE，已结束则胜者=pa
-            pb = {
-                "id": f"qiu-bye-{m['round']}-{m['slot']}",
-                "en": "BYE",
-                "zh": "轮空",
-            }
-        winner = m.get("winner")
-        wid = winner["id"] if winner else None
-        if wid and wid not in (pa["id"], pb["id"]):
-            wid = None
-        tennis = (m.get("score") or "").strip()
-        court = (m.get("court") or "").strip()
-        start_unix = m.get("start_at_unix")
-        bye = pb["zh"] in ("轮空", "BYE")
-        if bye and not wid:
-            wid = pa["id"]
-        status = (
-            "finished"
-            if bye
-            else resolve_live_status(
-                winner_id=wid,
-                tennis_score=tennis,
-                start_unix=start_unix,
-            )
-        )
-        cid = f"{draw_id}-{section}-{m['round']}-{m['slot']}"
-        out.append(
-            QiuMatch(
-                competition_id=cid,
-                round_abbr=m["round"],
-                player_a_id=pa["id"],
-                player_a_name=pa["zh"],
-                player_a_name_en=pa["en"],
-                player_b_id=pb["id"],
-                player_b_name=pb["zh"],
-                player_b_name_en=pb["en"],
-                winner_player_id=wid if status == "finished" else None,
-                score_text=format_qiu_score(tennis),
-                status=status,
-                slot=int(m.get("slot") or 0),
-                section=section,
-                draw_id=draw_id,
-                round_desc=m["round"],
-                court=court,
-                start_at_unix=int(start_unix) if start_unix else None,
-            )
-        )
+        row = _build_qiu_match(m, draw_id=draw_id, section=section, discipline=disc)
+        if row:
+            out.append(row)
 
     out.sort(
         key=lambda x: (
@@ -402,6 +513,30 @@ def parse_singles_matches(
         )
     )
     return out
+
+
+def parse_singles_matches(
+    html: str,
+    *,
+    draw_id: str,
+    section: str,
+) -> List[QiuMatch]:
+    """从签表 HTML 解析指定分区（MS/WS）全部单打场次。"""
+    return parse_draw_section_matches(
+        html, draw_id=draw_id, section=section, discipline="singles"
+    )
+
+
+def parse_doubles_matches(
+    html: str,
+    *,
+    draw_id: str,
+    section: str,
+) -> List[QiuMatch]:
+    """从签表 HTML 解析指定分区（MD/WD）全部双打场次。"""
+    return parse_draw_section_matches(
+        html, draw_id=draw_id, section=section, discipline="doubles"
+    )
 
 
 def _remap_qualifying_rounds(matches: List[QiuMatch]) -> List[QiuMatch]:
@@ -452,22 +587,42 @@ def fetch_singles_matches(
     tour: str = "ATP",
     section: Optional[str] = None,
     include_qualifying: bool = True,
+    html: Optional[str] = None,
 ) -> List[QiuMatch]:
     """拉取丘网签表并返回单打对阵（正赛 + 默认含资格赛）。"""
     tour_u = (tour or "ATP").upper()
     sec = (section or SECTION_FOR_TOUR.get(tour_u) or "MS").upper()
-    html = fetch_draw_html(draw_id, year)
-    main = parse_singles_matches(html, draw_id=draw_id, section=sec)
+    page = html if html is not None else fetch_draw_html(draw_id, year)
+    main = parse_singles_matches(page, draw_id=draw_id, section=sec)
     if not include_qualifying:
         return main
     qsec = QUAL_SECTION_FOR_TOUR.get(tour_u) or ("QS" if tour_u == "ATP" else "PS")
     try:
-        quals = parse_singles_matches(html, draw_id=draw_id, section=qsec)
+        quals = parse_singles_matches(page, draw_id=draw_id, section=qsec)
         quals = _remap_qualifying_rounds(quals)
         return list(quals) + list(main)
     except Exception:  # noqa: BLE001
         return main
 
 
+def fetch_doubles_matches(
+    draw_id: str,
+    year: int,
+    *,
+    tour: str = "ATP",
+    section: Optional[str] = None,
+    html: Optional[str] = None,
+) -> List[QiuMatch]:
+    """拉取丘网签表并返回双打正赛对阵（男双 MD / 女双 WD）。"""
+    tour_u = (tour or "ATP").upper()
+    sec = (section or DOUBLES_SECTION_FOR_TOUR.get(tour_u) or "MD").upper()
+    page = html if html is not None else fetch_draw_html(draw_id, year)
+    return parse_doubles_matches(page, draw_id=draw_id, section=sec)
+
+
 def section_for_tour(tour: str) -> str:
     return SECTION_FOR_TOUR.get((tour or "").upper(), "MS")
+
+
+def doubles_section_for_tour(tour: str) -> str:
+    return DOUBLES_SECTION_FOR_TOUR.get((tour or "").upper(), "MD")

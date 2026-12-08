@@ -207,7 +207,22 @@ def ladder_for_event(
         draw_id=did,
         year=year,
         use_survivor_schedule=use_survivor_schedule,
+        discipline="singles",
     )
+    doubles_ladder = None
+    try:
+        doubles_ladder = build_ladder_for_tour(
+            pap.sections,
+            tour=ev.tour,
+            start_date=ev.start_date,
+            end_date=ev.end_date,
+            draw_id=did,
+            year=year,
+            use_survivor_schedule=False,
+            discipline="doubles",
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.info("双打梯跳过 %s: %s", ev.name_zh or ev.name, exc)
     ev.raw_json = _merge_raw(
         ev.raw_json,
         {
@@ -215,9 +230,17 @@ def ladder_for_event(
             "liveTennisYear": year,
             "pap": pap_to_dict(pap),
             "officialLadderSource": ladder.source,
+            "doublesLadderSource": doubles_ladder.source if doubles_ladder else "",
         },
     )
+    # 附带双打梯，供 apply 写入 tournament
+    ladder.doubles_ladder = doubles_ladder  # type: ignore[attr-defined]
     return ladder
+
+
+def apply_doubles_ladder_to_tournament(t: Tournament, ladder: OfficialLadder) -> None:
+    t.doubles_score_ladder_json = json.dumps(ladder.score_ladder)
+    t.doubles_prize_ladder_json = json.dumps(ladder.prize_ladder)
 
 
 def apply_ladder_to_tournament(
@@ -226,12 +249,15 @@ def apply_ladder_to_tournament(
     ladder: OfficialLadder,
     *,
     replace_days: bool = True,
+    doubles_ladder: Optional[OfficialLadder] = None,
 ) -> None:
     from sqlalchemy import delete
 
     t.days = len(ladder.days)
     t.score_ladder_json = json.dumps(ladder.score_ladder)
     t.prize_ladder_json = json.dumps(ladder.prize_ladder)
+    if doubles_ladder is not None:
+        apply_doubles_ladder_to_tournament(t, doubles_ladder)
     if replace_days:
         stale = list(
             db.scalars(
@@ -310,8 +336,16 @@ def sync_season_official_ladders(
         tid = sim_tournament_id(ev.season, ev.tour, ev.external_id)
         t = db.get(Tournament, tid)
         if t:
-            apply_ladder_to_tournament(db, t, ladder)
-            updated.append({"tournamentId": tid, "days": len(ladder.days), "S_R": ladder.score_ladder[-1]})
+            dbl = getattr(ladder, "doubles_ladder", None)
+            apply_ladder_to_tournament(db, t, ladder, doubles_ladder=dbl)
+            updated.append(
+                {
+                    "tournamentId": tid,
+                    "days": len(ladder.days),
+                    "S_R": ladder.score_ladder[-1],
+                    "doublesDays": len(dbl.days) if dbl else 0,
+                }
+            )
             n += 1
         else:
             # 仅缓存 PAP 到 SeasonEvent

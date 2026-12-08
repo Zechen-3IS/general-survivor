@@ -595,16 +595,23 @@ async function renderTournament(params) {
     const candidateCap = t.candidateCapacity ?? t.capacity ?? '—';
     const qualCap = t.qualCandidateCapacity;
     const lineAlive = t.lineAliveCount;
+    // 调剂开始前接口会把 entryCount 置空：只展示本线报名总人数
+    const showStationEntry =
+      openPlay || t.showStationEntryCount !== false;
     const headCountLabel = openPlay
       ? `参赛 ${esc(headCount ?? 0)} 人`
-      : [
-          `报名 ${esc(headCount ?? 0)}`,
-          `正赛候选 ${esc(candidateCap)}`,
-          typeof qualCap === 'number' && qualCap > 0 ? `资格赛候选 ${esc(qualCap)}` : '',
-          typeof lineAlive === 'number' ? `本线共 ${esc(lineAlive)} 人` : '',
-        ]
-          .filter(Boolean)
-          .join(' · ');
+      : showStationEntry
+        ? [
+            `报名 ${esc(headCount ?? 0)}`,
+            `正赛候选 ${esc(candidateCap)}`,
+            typeof qualCap === 'number' && qualCap > 0 ? `资格赛候选 ${esc(qualCap)}` : '',
+            typeof lineAlive === 'number' ? `本线共 ${esc(lineAlive)} 人` : '',
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : typeof lineAlive === 'number'
+          ? `报名 ${esc(lineAlive)} 人`
+          : '报名人数待更新';
     const boardMeta = boardPublished
       ? openPlay
         ? `${entryTotal} 人参赛`

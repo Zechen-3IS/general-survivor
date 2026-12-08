@@ -14,6 +14,9 @@ from sqlalchemy.orm import Session
 
 from app.crawl.live_tennis_draw import (
     QiuMatch,
+    doubles_section_for_tour,
+    fetch_doubles_matches,
+    fetch_draw_html,
     fetch_singles_matches,
     format_qiu_score,
     is_placeholder_name,
@@ -248,13 +251,29 @@ def _pair_key(a: str, b: str) -> Tuple[str, str]:
     return (x, y) if x <= y else (y, x)
 
 
+def _team_pair_key(a: str, b: str) -> Tuple[str, str]:
+    return _pair_key(a or "", b or "")
+
+
 def apply_live_qiu_matches(
     db: Session,
     t: Tournament,
     qiu_matches: Sequence[QiuMatch],
+    *,
+    discipline: Optional[str] = None,
 ) -> dict:
-    """按球员对更新已有场次的状态/比分；必要时补入新对阵。不删除、不重放。"""
-    from app.domain.tournament_replay import REAL_MATCH_SOURCE, _assign_day_indices
+    """按球员/组合对更新已有场次的状态/比分；必要时补入新对阵。不删除、不重放。"""
+    from app.domain.tournament_replay import (
+        REAL_MATCH_SOURCE,
+        _assign_day_indices,
+        _assign_doubles_day_indices,
+    )
+
+    disc = (discipline or "").lower()
+    if not disc and qiu_matches:
+        disc = (getattr(qiu_matches[0], "discipline", None) or "singles").lower()
+    if not disc:
+        disc = "singles"
 
     days = list(
         db.scalars(
@@ -264,12 +283,22 @@ def apply_live_qiu_matches(
         )
     )
     existing = list(db.scalars(select(Match).where(Match.tournament_id == t.id)))
+    if disc == "doubles":
+        existing = [m for m in existing if (m.discipline or "") == "doubles"]
+    else:
+        existing = [m for m in existing if (m.discipline or "singles") != "doubles"]
     by_id = {m.id: m for m in existing}
     by_pair: Dict[Tuple[str, str], Match] = {}
     for m in existing:
-        by_pair[_pair_key(m.player_a_id, m.player_b_id)] = m
+        if disc == "doubles":
+            by_pair[_team_pair_key(m.team_a_id or "", m.team_b_id or "")] = m
+        else:
+            by_pair[_pair_key(m.player_a_id, m.player_b_id)] = m
 
-    day_map = _assign_day_indices(days, qiu_matches) if days else {}
+    if disc == "doubles":
+        day_map = _assign_doubles_day_indices(qiu_matches)
+    else:
+        day_map = _assign_day_indices(days, qiu_matches) if days else {}
     now = int(time.time() * 1000)
     now_unix = time.time()
     updated = inserted = 0
@@ -284,17 +313,22 @@ def apply_live_qiu_matches(
         if is_placeholder_name(qm.player_a_name) or is_placeholder_name(qm.player_b_name):
             continue
         status = resolve_live_status(
-            winner_id=qm.winner_player_id,
+            winner_id=qm.winner_player_id or getattr(qm, "winner_team_id", None),
             tennis_score=qm.score_text or "",
             start_unix=qm.start_at_unix,
             now_ts=now_unix,
         )
         mid = f"{t.id}-qiu-{qm.competition_id}"
-        row = by_id.get(mid) or by_pair.get(_pair_key(qm.player_a_id, qm.player_b_id))
+        lookup = (
+            _team_pair_key(getattr(qm, "team_a_id", "") or "", getattr(qm, "team_b_id", "") or "")
+            if disc == "doubles"
+            else _pair_key(qm.player_a_id, qm.player_b_id)
+        )
+        row = by_id.get(mid) or by_pair.get(lookup)
         start_ms = int(qm.start_at_unix * 1000) if qm.start_at_unix else 0
         score = format_qiu_score(qm.score_text or "") or (qm.score_text or "")
         if row is None:
-            day_i = int(day_map.get(qm.competition_id, days[-1].t if days else 1))
+            day_i = int(day_map.get(qm.competition_id, days[-1].t if days and disc != "doubles" else 1))
             row = Match(
                 id=mid,
                 tournament_id=t.id,
@@ -302,13 +336,23 @@ def apply_live_qiu_matches(
                 court=qm.court or "",
                 status=status,
                 start_hint=qm.round_abbr or "",
+                discipline=disc,
                 player_a_id=qm.player_a_id,
                 player_a_name=qm.player_a_name,
                 player_a_rank=player_world_rank(qm.player_a_id, qm.player_a_name),
                 player_b_id=qm.player_b_id,
                 player_b_name=qm.player_b_name,
                 player_b_rank=player_world_rank(qm.player_b_id, qm.player_b_name),
+                player_a2_id=(getattr(qm, "player_a2_id", None) or None) or None,
+                player_a2_name=(getattr(qm, "player_a2_name", None) or None) or None,
+                player_b2_id=(getattr(qm, "player_b2_id", None) or None) or None,
+                player_b2_name=(getattr(qm, "player_b2_name", None) or None) or None,
+                team_a_id=(getattr(qm, "team_a_id", None) or None) or None,
+                team_b_id=(getattr(qm, "team_b_id", None) or None) or None,
                 winner_player_id=qm.winner_player_id if status == "finished" else None,
+                winner_team_id=(
+                    getattr(qm, "winner_team_id", None) if status == "finished" and disc == "doubles" else None
+                ),
                 score_text=score,
                 source=REAL_MATCH_SOURCE,
                 last_synced_at_ms=now,
@@ -317,12 +361,25 @@ def apply_live_qiu_matches(
             )
             db.add(row)
             by_id[mid] = row
-            by_pair[_pair_key(qm.player_a_id, qm.player_b_id)] = row
+            by_pair[lookup] = row
             inserted += 1
         else:
             row.status = status
             row.score_text = score
+            row.discipline = disc
             row.winner_player_id = qm.winner_player_id if status == "finished" else None
+            if disc == "doubles":
+                row.winner_team_id = getattr(qm, "winner_team_id", None) if status == "finished" else None
+                if getattr(qm, "player_a2_id", None):
+                    row.player_a2_id = qm.player_a2_id
+                    row.player_a2_name = qm.player_a2_name or row.player_a2_name
+                if getattr(qm, "player_b2_id", None):
+                    row.player_b2_id = qm.player_b2_id
+                    row.player_b2_name = qm.player_b2_name or row.player_b2_name
+                if getattr(qm, "team_a_id", None):
+                    row.team_a_id = qm.team_a_id
+                if getattr(qm, "team_b_id", None):
+                    row.team_b_id = qm.team_b_id
             if qm.court:
                 row.court = qm.court
             if start_ms:
@@ -357,7 +414,12 @@ def apply_live_qiu_matches(
         t.status = "open"
         t.status_label = "进行中"
 
-    return {"updated": updated, "inserted": inserted, "unfinished": unfinished}
+    return {
+        "updated": updated,
+        "inserted": inserted,
+        "unfinished": unfinished,
+        "discipline": disc,
+    }
 
 
 def refresh_tournament_live(
@@ -390,16 +452,30 @@ def refresh_tournament_live(
         return {"ok": False, "error": "无丘网 drawId", "tournamentId": tournament_id}
 
     try:
+        html = fetch_draw_html(draw_id, year)
         qiu = fetch_singles_matches(
             draw_id,
             year,
             tour=t.tour or "ATP",
             section=section_for_tour(t.tour or "ATP"),
             include_qualifying=True,
+            html=html,
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("live fetch failed %s: %s", tournament_id, exc)
         return {"ok": False, "error": str(exc), "tournamentId": tournament_id}
+
+    doubles: list = []
+    try:
+        doubles = fetch_doubles_matches(
+            draw_id,
+            year,
+            tour=t.tour or "ATP",
+            section=doubles_section_for_tour(t.tour or "ATP"),
+            html=html,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("live doubles fetch failed %s: %s", tournament_id, exc)
 
     days = list(
         db.scalars(
@@ -420,9 +496,13 @@ def refresh_tournament_live(
             draw_id=draw_id,
             year=year,
         )
-        applied = upsert_matches_from_qiu(db, t, qiu, replace=True)
+        applied = upsert_matches_from_qiu(db, t, qiu, replace=True, discipline="singles")
     else:
-        applied = apply_live_qiu_matches(db, t, qiu)
+        applied = apply_live_qiu_matches(db, t, qiu, discipline="singles")
+
+    doubles_applied: dict = {"updated": 0, "inserted": 0}
+    if doubles:
+        doubles_applied = apply_live_qiu_matches(db, t, doubles, discipline="doubles")
     settled: list = []
     if settle:
         settled = settle_finished_matches(db, tournament_id=t.id)
@@ -433,7 +513,9 @@ def refresh_tournament_live(
         "tournamentId": t.id,
         "drawId": draw_id,
         "fetched": len(qiu),
+        "fetchedDoubles": len(doubles),
         "applied": applied,
+        "doublesApplied": doubles_applied,
         "settled": len(settled) if isinstance(settled, list) else 0,
     }
 
@@ -511,7 +593,11 @@ def _qual_day_ids(days: Sequence[TournamentDay]) -> set:
 def _pool_for_live(matches: List[Match], days: List[TournamentDay]) -> List[Match]:
     from app.domain.match_schedule import is_qual_match_row
 
-    rows = [m for m in matches if is_displayable_match(m)]
+    rows = [
+        m
+        for m in matches
+        if is_displayable_match(m) and (m.discipline or "singles").lower() != "doubles"
+    ]
     qual_ids = _qual_day_ids(days)
     main = [
         m

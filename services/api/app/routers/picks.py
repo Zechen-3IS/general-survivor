@@ -418,9 +418,11 @@ def _open_play_matchday_preview(
         )
     )
     day_index = _day_index_for(db, tour.id, "main")
-    all_matches = list(
-        db.scalars(select(Match).where(Match.tournament_id == tour.id))
-    )
+    all_matches = [
+        m
+        for m in db.scalars(select(Match).where(Match.tournament_id == tour.id))
+        if (m.discipline or "singles").lower() != "doubles"
+    ]
     day_row = next((d for d in day_rows if int(d.t) == int(day_index)), None)
     pick_matches = [m for m in all_matches if int(m.day_index) == int(day_index)]
     live_slate, live_day = ([], None)
@@ -566,9 +568,11 @@ def active_matchday(
             .order_by(TournamentDay.t.asc())
         )
     )
-    all_matches = list(
-        db.scalars(select(Match).where(Match.tournament_id == entry.tournament_id))
-    )
+    all_matches = [
+        m
+        for m in db.scalars(select(Match).where(Match.tournament_id == entry.tournament_id))
+        if (m.discipline or "singles").lower() != "doubles"
+    ]
     day_row = next((d for d in day_rows if int(d.t) == int(entry.day_index)), None)
     pick_matches = [m for m in all_matches if int(m.day_index) == int(entry.day_index)]
     live_slate, live_day = ([], None)
@@ -642,9 +646,11 @@ def submit_pick(
     from app.domain.live_sync import current_round_matches, tournament_is_live
     from app.models import TournamentDay
 
-    all_matches = list(
-        db.scalars(select(Match).where(Match.tournament_id == entry.tournament_id))
-    )
+    all_matches = [
+        m
+        for m in db.scalars(select(Match).where(Match.tournament_id == entry.tournament_id))
+        if (m.discipline or "singles").lower() != "doubles"
+    ]
     if tour and tournament_is_live(tour):
         days = list(
             db.scalars(

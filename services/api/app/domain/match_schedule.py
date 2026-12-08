@@ -22,7 +22,9 @@ def is_qual_match_row(m: Match) -> bool:
 
 
 def _matches_for_tournament(db: Session, tournament_id: str) -> List[Match]:
-    return list(db.scalars(select(Match).where(Match.tournament_id == tournament_id)))
+    rows = list(db.scalars(select(Match).where(Match.tournament_id == tournament_id)))
+    # 单打日池：排除双打场次
+    return [m for m in rows if (m.discipline or "singles").lower() != "doubles"]
 
 
 def _days_for_tournament(db: Session, tournament_id: str) -> List[TournamentDay]:

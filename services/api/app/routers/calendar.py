@@ -164,11 +164,22 @@ def calendar_slots(db: Session = Depends(get_db), user: Optional[User] = Depends
             if entry.tournament_id in week_ids and entry.tournament_id not in my_by_tid:
                 my_by_tid[entry.tournament_id] = entry
 
+    from app.domain.entry_ops import (
+        allocation_window_started,
+        registration_policy_closed,
+    )
+
     tournaments = []
     week_entries = []
     for t in tournaments_src:
         days = sorted(t.day_rows, key=lambda x: x.t)
         row = tournament_to_dict(t, days=days, include_timeline=False)
+        no_formal, _ = registration_policy_closed(t, db=db)
+        if not no_formal and not allocation_window_started(db, t, today=today):
+            row["entryCount"] = None
+            row["showStationEntryCount"] = False
+        else:
+            row["showStationEntryCount"] = True
         mine = my_by_tid.get(t.id)
         if mine:
             ed = {
@@ -233,6 +244,7 @@ def tournament_detail(
 
     from app.domain.entry_ops import (
         OPEN_PLAY_HINT,
+        allocation_window_started,
         live_candidate_capacity_for_tournament,
         registration_policy_closed,
         same_week_same_tour_block_reason,
@@ -255,6 +267,13 @@ def tournament_detail(
         payload["lineAliveCount"] = line_n
         payload["alpha"] = live_alpha
         payload["mainDrawCapacity"] = int(t.capacity or 0)
+        # 调剂开始前：不暴露单站报名人数，只保留本线总人数
+        show_station = allocation_window_started(db, t, today=today)
+        payload["showStationEntryCount"] = show_station
+        if not show_station:
+            payload["entryCount"] = None
+    else:
+        payload["showStationEntryCount"] = True
     already = None
     line_block = ""
     if user:

@@ -184,6 +184,7 @@ def _find_auto_pick(
             )
         )
     )
+    matches = [m for m in matches if (m.discipline or "singles").lower() != "doubles"]
     candidates = []
     for m in matches:
         wid = m.winner_player_id

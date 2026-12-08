@@ -76,11 +76,13 @@ def tournament_is_open_play(
 def _open_play_first_day_window_open(db: Session, tournament: Tournament) -> bool:
     """首日选人窗口是否仍开放：尚无更后比赛日、或首日仍有未完赛场次。"""
     day_index = _day_index_for(db, tournament.id, "main")
-    matches = list(
-        db.scalars(select(Match).where(Match.tournament_id == tournament.id))
-    )
+    matches = [
+        m
+        for m in db.scalars(select(Match).where(Match.tournament_id == tournament.id))
+        if (m.discipline or "singles").lower() != "doubles"
+    ]
     if not matches:
-        # 赛程未到：允许预创建，待有场次再选
+        # 赛程未到：允许预选，待有场次再选
         return True
     first_day = [m for m in matches if int(m.day_index) == int(day_index)]
     later = [m for m in matches if int(m.day_index) > int(day_index)]
@@ -306,6 +308,39 @@ def slot_can_allocate(tours: List[Tournament], *, today=None) -> tuple[bool, str
     if today >= start:
         return False, f"已开赛（{start.isoformat()}），不可再调剂"
     return True, ""
+
+
+def allocation_window_started(
+    db: Session,
+    tournament: Tournament,
+    *,
+    today=None,
+    days_before: int = 1,
+) -> bool:
+    """调剂窗口是否已开始（与 ensure_allocations_due / 报名截止一致：开赛前 days_before 天起）。
+
+    开始前不向玩家展示单站报名人数，只展示本线报名总人数。
+    """
+    from datetime import date as _date, timedelta
+
+    today = today or _date.today()
+    if not tournament:
+        return False
+    # 不开放正式报名的站无调剂，单站参赛人数可直接展示
+    if registration_policy_closed(tournament, db=db)[0]:
+        return True
+    line = (tournament.tour or "").upper()
+    tours = (
+        tours_in_slot_line(db, tournament.slot_id, line)
+        if tournament.slot_id
+        else [tournament]
+    )
+    if not tours:
+        tours = [tournament]
+    start = slot_earliest_start(tours) or tournament.start_date
+    if not start:
+        return False
+    return today >= start - timedelta(days=days_before)
 
 
 def register_draw_for_tournament(tour: Tournament, *, today=None) -> tuple[str, str]:
