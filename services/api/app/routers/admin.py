@@ -1,4 +1,4 @@
-"""正式管理 API（仅 role=admin）。与玩家小程序分离，供 apps/admin 使用。"""
+"""正式管理 API（仅 role=admin）。供 apps/admin 使用。"""
 
 from __future__ import annotations
 
@@ -76,6 +76,7 @@ class AdminRegisterBody(BaseModel):
     userId: int
     tournamentId: str
     acceptReassign: bool = True
+    startFromQual: bool = False
 
 
 class AllocateBody(BaseModel):
@@ -596,6 +597,7 @@ def admin_register(
             user_id=body.userId,
             tournament_id=body.tournamentId,
             accept_reassign=body.acceptReassign,
+            start_from_qual=body.startFromQual,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -607,6 +609,7 @@ def admin_register(
             **entry_to_dict(entry, tour.name if tour else ""),
             "tour": tour.tour if tour else "",
             "acceptReassign": entry.accept_reassign,
+            "startFromQual": bool(getattr(entry, "start_from_qual", False)),
         },
     }
 
@@ -637,6 +640,7 @@ def admin_tournament_entries(
                 "nickname": u.nickname if u else f"用户{e.user_id}",
                 "userId": e.user_id,
                 "acceptReassign": e.accept_reassign,
+                "startFromQual": bool(getattr(e, "start_from_qual", False)),
                 "originalTournamentId": getattr(e, "original_tournament_id", None)
                 or e.tournament_id,
             }

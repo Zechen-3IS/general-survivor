@@ -450,15 +450,20 @@ async function renderTournament(params) {
       /不开放报名|全民可参赛|首日选人/.test(String(t.registerBlockedReason || t.openPlayHint || ''))
     );
     const headCount = t.entryCount ?? entryTotal;
-    // 开放报名站：分母用按 α 动态算的正赛候选容量，不用写死的正赛容量 m_i
-    const candidateCap =
-      t.candidateCapacity ?? t.liveCandidateCapacity ?? t.capacity ?? '—';
+    // 开放报名站：正赛候选按签表容量；超额时另显示资格赛候选
+    const candidateCap = t.candidateCapacity ?? t.capacity ?? '—';
+    const qualCap = t.qualCandidateCapacity;
     const lineAlive = t.lineAliveCount;
     const headCountLabel = openPlay
       ? `参赛 ${esc(headCount ?? 0)} 人`
-      : `报名 ${esc(headCount ?? 0)} / 正赛候选 ${esc(candidateCap)}${
-          typeof lineAlive === 'number' ? ` · 本线共 ${esc(lineAlive)} 人` : ''
-        }`;
+      : [
+          `报名 ${esc(headCount ?? 0)}`,
+          `正赛候选 ${esc(candidateCap)}`,
+          typeof qualCap === 'number' && qualCap > 0 ? `资格赛候选 ${esc(qualCap)}` : '',
+          typeof lineAlive === 'number' ? `本线共 ${esc(lineAlive)} 人` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ');
     const boardMeta = boardPublished
       ? openPlay
         ? `${entryTotal} 人参赛`
@@ -827,7 +832,13 @@ function openAlert({ title = '提示', message, okLabel = '知道了' } = {}) {
 function openRegisterModal(tournamentId, onDone) {
   openModal({
     title: '确认报名',
-    bodyHtml: '<p style="margin:0">是否服从调剂？</p>',
+    bodyHtml: `
+      <label style="display:flex;gap:8px;align-items:flex-start;margin:0 0 12px;line-height:1.45;cursor:pointer">
+        <input type="checkbox" id="reg-start-qual" style="margin-top:3px" />
+        <span>从本站资格赛打起（不占资格赛调剂名额，也不参与正赛排序）</span>
+      </label>
+      <p style="margin:0">是否服从调剂？</p>
+    `,
     actions: [
       {
         id: 'no',
@@ -835,8 +846,9 @@ function openRegisterModal(tournamentId, onDone) {
         ghost: true,
         onClick: async (btn) => {
           btn.disabled = true;
+          const startQual = !!document.getElementById('reg-start-qual')?.checked;
           try {
-            const r = await Api.registerTournament(tournamentId, false);
+            const r = await Api.registerTournament(tournamentId, false, startQual);
             toast((r.data && r.data.message) || '报名成功');
             closeModal();
             onDone?.();
@@ -851,8 +863,9 @@ function openRegisterModal(tournamentId, onDone) {
         label: '是',
         onClick: async (btn) => {
           btn.disabled = true;
+          const startQual = !!document.getElementById('reg-start-qual')?.checked;
           try {
-            const r = await Api.registerTournament(tournamentId, true);
+            const r = await Api.registerTournament(tournamentId, true, startQual);
             toast((r.data && r.data.message) || '报名成功');
             closeModal();
             onDone?.();

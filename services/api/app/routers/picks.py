@@ -27,6 +27,7 @@ class SubmitPickBody(BaseModel):
     alt: Optional[PickSide] = None
     useAltOnOpponentChange: bool = False
     entryId: Optional[str] = None
+    tournamentId: Optional[str] = None
 
 
 def _player_in_match(match: Match, player_id: str) -> bool:
@@ -60,11 +61,20 @@ def _pick_payload(pick: DailyPick, matches: List[Match]) -> dict:
     }
 
 
-def _resolve_entry(db: Session, user: User, entry_id: Optional[str]) -> Entry:
+def _resolve_entry(
+    db: Session,
+    user: User,
+    entry_id: Optional[str],
+    *,
+    tournament_id: Optional[str] = None,
+    create_open_play: bool = False,
+) -> Entry:
     """解析进行中对局。
 
     若显式传入 entryId：必须是该用户的 **alive** 对局；
     已出局/不存在时返回 404（禁止静默换成另一站，否则「查看已结束站选人」会串台）。
+
+    开放选人站可传 tournamentId：已有 entry 则返回；create_open_play 时在首日选人落库前创建。
     """
     if entry_id:
         owned = db.scalar(
@@ -78,6 +88,34 @@ def _resolve_entry(db: Session, user: User, entry_id: Optional[str]) -> Entry:
                 detail="该对局已结束，请查看选人记录",
             )
         return owned
+
+    tid = (tournament_id or "").strip()
+    if tid:
+        owned = db.scalar(
+            select(Entry).where(
+                Entry.user_id == user.id,
+                Entry.tournament_id == tid,
+                Entry.status == "alive",
+            )
+        )
+        if owned:
+            return owned
+        if create_open_play:
+            from app.domain.entry_ops import ensure_open_play_entry
+
+            tour = db.get(Tournament, tid)
+            if not tour:
+                raise HTTPException(status_code=404, detail="赛事不存在")
+            try:
+                entry = ensure_open_play_entry(db, user=user, tournament=tour)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            return entry
+        raise HTTPException(
+            status_code=404,
+            detail="你尚未参赛本站：开放选人站须在首日选人后生效",
+        )
+
     preferred = _preferred_owned_entry(db, user)
     if preferred and preferred.status == "alive":
         return preferred
@@ -354,13 +392,127 @@ def my_pick_history(
     }
 
 
+def _open_play_matchday_preview(
+    db: Session, user: User, tour: Tournament
+) -> dict:
+    """开放选人站、尚未首日选人：返回可预览赛程，不创建 entry。"""
+    from app.domain.day_labels import day_label_for, is_qual_day
+    from app.domain.entry_ops import OPEN_PLAY_HINT, _day_index_for
+    from app.domain.live_sync import (
+        current_round_matches,
+        live_match_payload,
+        tournament_is_live,
+        refresh_tournament_live,
+    )
+    from app.models import TournamentDay
+
+    live_enabled = tournament_is_live(tour)
+    if live_enabled:
+        refresh_tournament_live(db, tour.id, min_interval_sec=20, settle=True)
+
+    day_rows = list(
+        db.scalars(
+            select(TournamentDay)
+            .where(TournamentDay.tournament_id == tour.id)
+            .order_by(TournamentDay.t.asc())
+        )
+    )
+    day_index = _day_index_for(db, tour.id, "main")
+    all_matches = list(
+        db.scalars(select(Match).where(Match.tournament_id == tour.id))
+    )
+    day_row = next((d for d in day_rows if int(d.t) == int(day_index)), None)
+    pick_matches = [m for m in all_matches if int(m.day_index) == int(day_index)]
+    live_slate, live_day = ([], None)
+    if live_enabled:
+        live_slate, live_day = current_round_matches(all_matches, day_rows)
+        if live_slate:
+            pick_matches = live_slate
+            if live_day:
+                day_row = live_day
+    round_label = day_row.round_label if day_row else ""
+    live_round = (live_day.round_label if live_day else "") or round_label
+    last_sync = max((int(m.last_synced_at_ms or 0) for m in all_matches), default=0)
+    match_rows = [live_match_payload(m, round_label=round_label or "") for m in pick_matches]
+    return {
+        "entry": None,
+        "openPlayPending": True,
+        "openPlayHint": OPEN_PLAY_HINT,
+        "entryOptions": [],
+        "live": {
+            "enabled": live_enabled,
+            "pollIntervalMs": 20000,
+            "lastSyncedAt": last_sync,
+            "inProgress": sum(1 for m in pick_matches if m.status == "in_progress"),
+            "scheduled": sum(1 for m in pick_matches if m.status == "scheduled"),
+            "finished": sum(1 for m in pick_matches if m.status == "finished"),
+            "roundLabel": live_round or round_label or "",
+            "dayLabel": day_label_for(day_rows, int(live_day.t)) if live_day else "",
+            "sameAsPickDay": True,
+            "matches": [],
+        },
+        "matchDay": {
+            "tournamentId": tour.id,
+            "dayIndex": int(day_row.t) if day_row else day_index,
+            "dayLabel": day_label_for(
+                day_rows, int(day_row.t if day_row else day_index or 0)
+            ),
+            "localDate": day_row.local_date.isoformat() if day_row and day_row.local_date else "",
+            "roundLabel": round_label,
+            "isQualifying": bool(day_row and is_qual_day(day_row)),
+            "matches": match_rows,
+        },
+        "consumedPlayerIds": [],
+        "consumedPlayers": [],
+        "currentPick": None,
+        "tournament": {
+            "id": tour.id,
+            "name": tour.name,
+            "tour": tour.tour or "",
+            "level": tour.level or "",
+        },
+    }
+
+
 @router.get("/entries/me/active/matchday")
 def active_matchday(
     entryId: Optional[str] = Query(default=None),
+    tournamentId: Optional[str] = Query(default=None),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    entry = _resolve_entry(db, user, entryId)
+    tid = (tournamentId or "").strip() or None
+    if not entryId and tid:
+        owned = db.scalar(
+            select(Entry).where(
+                Entry.user_id == user.id,
+                Entry.tournament_id == tid,
+                Entry.status == "alive",
+            )
+        )
+        if not owned:
+            from app.domain.entry_ops import tournament_is_open_play
+
+            tour_preview = db.get(Tournament, tid)
+            if not tour_preview:
+                raise HTTPException(status_code=404, detail="赛事不存在")
+            open_play, reason = tournament_is_open_play(tour_preview, db=db)
+            if open_play:
+                from app.domain.entry_ops import same_week_same_tour_block_reason
+
+                block = same_week_same_tour_block_reason(
+                    db, user_id=user.id, tournament=tour_preview
+                )
+                if block:
+                    raise HTTPException(status_code=400, detail=block)
+                return _open_play_matchday_preview(db, user, tour_preview)
+            raise HTTPException(
+                status_code=404,
+                detail=reason or "你未报名本站，无选人数据",
+            )
+        entry = owned
+    else:
+        entry = _resolve_entry(db, user, entryId, tournament_id=tid)
     tour = db.get(Tournament, entry.tournament_id)
     from app.domain.live_sync import (
         current_round_matches,
@@ -477,7 +629,15 @@ def submit_pick(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    entry = _resolve_entry(db, user, body.entryId)
+    tid = (body.tournamentId or "").strip() or None
+    # 开放选人站：首日选人时创建 entry（= 参赛）
+    entry = _resolve_entry(
+        db,
+        user,
+        body.entryId,
+        tournament_id=tid,
+        create_open_play=bool(tid and not body.entryId),
+    )
     tour = db.get(Tournament, entry.tournament_id)
     from app.domain.live_sync import current_round_matches, tournament_is_live
     from app.models import TournamentDay

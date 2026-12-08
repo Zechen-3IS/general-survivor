@@ -6,10 +6,9 @@
 
 | 组件 | 路径 | 说明 |
 |------|------|------|
-| 玩家网页 | [`apps/web`](apps/web) | Vite 静态站 → GitHub Pages |
-| FastAPI | [`services/api`](services/api) | 报名 / 选人 / 结算 / 商店；推荐 Oracle Always Free / 也可 Fly.io |
-| 管理台 | [`apps/admin`](apps/admin) | 运维 UI（也可由 API 挂 `/admin-ui`） |
-| 小程序 | [`apps/miniprogram`](apps/miniprogram) | 遗留客户端，不再作为主入口 |
+| 玩家网页 | [`apps/web`](apps/web) | Vite 静态站 → GitHub Pages / 同源静态托管 |
+| FastAPI | [`services/api`](services/api) | 报名 / 选人 / 结算 / 商店；推荐阿里云 ECS / Oracle Always Free |
+| 管理台 | [`apps/admin`](apps/admin) | 运维 UI（也可由 API 挂 `/admin-ui`、`/gs-ops`） |
 | 规则 | [`rule.md`](rule.md) | 玩法全文 |
 
 ```

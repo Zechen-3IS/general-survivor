@@ -138,11 +138,14 @@ export const Api = {
       request(`/entries/me/active/pick${q}`, { method: 'DELETE' }),
     );
   },
-  registerTournament(tournamentId, acceptReassign) {
+  registerTournament(tournamentId, acceptReassign, startFromQual = false) {
     return withAuth(() =>
       request(`/tournaments/${encodeURIComponent(tournamentId)}/entries`, {
         method: 'POST',
-        body: { acceptReassign: !!acceptReassign },
+        body: {
+          acceptReassign: !!acceptReassign,
+          startFromQual: !!startFromQual,
+        },
       }),
     );
   },

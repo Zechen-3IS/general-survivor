@@ -53,6 +53,101 @@ def test_gs_force_zero_when_missing():
     assert out.total == 200  # cincy still fills; GS zero adds 0
 
 
+def test_ranked_atp_miss_fills_zeros_then_top5():
+    """有排名者缺席强制 1000：补 0 后再取最高 5 站。"""
+    as_of = date(2026, 12, 1)
+    # 只打了 2 站高分；赛历 8 站齐
+    results = [
+        R(
+            key="cin",
+            points=80,
+            tour="ATP",
+            level="1000",
+            name="Cincinnati",
+            end_date=date(2026, 8, 20),
+        ),
+        R(
+            key="sha",
+            points=70,
+            tour="ATP",
+            level="1000",
+            name="Shanghai",
+            end_date=date(2026, 10, 15),
+        ),
+        # 另有 250 分，证明此人有排名
+        R(
+            key="250a",
+            points=30,
+            tour="ATP",
+            level="250",
+            name="Sofia",
+            end_date=date(2026, 9, 1),
+        ),
+    ]
+    cal = [
+        R(key=k, points=0, tour="ATP", level="1000", name=n, end_date=date(2026, 3, 1), category="atp_m1000")
+        for k, n in [
+            ("IW", "Indian Wells"),
+            ("MIA", "Miami"),
+            ("MAD", "Madrid"),
+            ("ROM", "Rome"),
+            ("MTL", "Montreal"),
+            ("CIN", "Cincinnati"),
+            ("SHA", "Shanghai"),
+            ("PAR", "BNP Paribas Masters"),
+        ]
+    ]
+    out = compute_season_total(
+        results,
+        as_of=as_of,
+        gs_events=[],
+        mandatory_1000_events=cal,
+        ranked=True,
+        tour="ATP",
+    )
+    locked = [c for c in out.counted if c.reason in ("atp_m1000", "atp_m1000_zero")]
+    assert len(locked) == 5
+    assert sorted(c.points for c in locked) == [0, 0, 0, 70, 80]
+    assert sum(1 for c in locked if c.force_zero) == 3
+
+
+def test_unranked_skips_mandatory_zeros():
+    as_of = date(2026, 12, 1)
+    results = [
+        R(
+            key="cin",
+            points=80,
+            tour="ATP",
+            level="1000",
+            name="Cincinnati",
+            end_date=date(2026, 8, 20),
+        ),
+    ]
+    cal = [
+        R(
+            key="iw",
+            points=0,
+            tour="ATP",
+            level="1000",
+            name="Indian Wells",
+            end_date=date(2026, 3, 1),
+            category="atp_m1000",
+        ),
+    ]
+    out = compute_season_total(
+        results,
+        as_of=as_of,
+        gs_events=[],
+        mandatory_1000_events=cal,
+        ranked=False,
+        tour="ATP",
+    )
+    locked = [c for c in out.counted if c.reason.startswith("atp_m1000")]
+    assert len(locked) == 1
+    assert locked[0].points == 80
+    assert not any(c.force_zero for c in locked)
+
+
 def test_atp_mandatory_takes_best_5_of_8():
     as_of = date(2026, 12, 1)
     names = [

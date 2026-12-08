@@ -25,7 +25,7 @@ def _catch_up_user_entries_task(user_id: int) -> None:
 
 @router.get("/meta/rules-summary")
 def rules_summary():
-    """完整规则文本（书面语）。返回 section 列表供网页/小程序渲染。"""
+    """完整规则文本（书面语）。返回 section 列表供网页渲染。"""
     return FULL_RULES
 
 

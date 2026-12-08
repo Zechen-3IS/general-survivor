@@ -10,10 +10,7 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./survivor_f3.db"
     jwt_secret: str = "dev-only-change-me"
     jwt_expire_hours: int = 24 * 14
-    # 留空则微信 code2session 走开发态假登录
-    wechat_appid: str = ""
-    wechat_secret: str = ""
-    # 逗号分隔；生产设为 GitHub Pages 源，例如 https://user.github.io
+    # 逗号分隔；生产设为网页源，例如 https://user.github.io 或 https://IP.sslip.io
     cors_origins: str = (
         "http://127.0.0.1:5174,http://localhost:5174,"
         "http://127.0.0.1:5173,http://localhost:5173"

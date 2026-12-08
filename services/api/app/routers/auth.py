@@ -28,10 +28,6 @@ class DevLoginBody(BaseModel):
     openid: str = ""
 
 
-class WechatLoginBody(BaseModel):
-    code: str = ""
-
-
 class AdminLoginBody(BaseModel):
     username: str = "admin"
     password: str = "admin"
@@ -74,7 +70,7 @@ def _web_openid(nickname: str) -> str:
 
 
 def _resolve_dev_user(db: Session, body: DevLoginBody) -> User:
-    """开发登录：按 nickname / user_id / openid 解析；小程序固定用默认昵称。"""
+    """开发登录：按 nickname / user_id / openid 解析。"""
     if body.user_id:
         user = db.get(User, int(body.user_id))
         if not user:
@@ -101,7 +97,7 @@ def _resolve_dev_user(db: Session, body: DevLoginBody) -> User:
 
 @router.get("/session")
 def auth_session(user: User = Depends(get_current_user)):
-    """轻量校验 token，供小程序 ensureLogin 使用（勿做重同步）。"""
+    """轻量校验 token（勿做重同步）。"""
     return user_to_dict(user)
 
 
@@ -163,7 +159,7 @@ def list_sim_users(
     limit: int = Query(default=30, ge=1, le=100),
     db: Session = Depends(get_db),
 ):
-    """列出模拟玩家（调试用；小程序端不暴露切换）。"""
+    """列出模拟玩家（调试用）。"""
     stmt = select(User).where(User.openid.like("sim-player-%"))
     qq = (q or "").strip()
     if qq:
@@ -191,7 +187,7 @@ def list_sim_users(
 
 @router.post("/admin/login")
 def admin_login(body: AdminLoginBody, db: Session = Depends(get_db)):
-    """独立 Web 管理台登录；与玩家小程序分离。"""
+    """独立 Web 管理台登录。"""
     settings = get_settings()
     if body.username != settings.admin_username or body.password != settings.admin_password:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="账号或密码错误")
@@ -203,23 +199,4 @@ def admin_login(body: AdminLoginBody, db: Session = Depends(get_db)):
     return {
         "token": token,
         "user": user_to_dict(user),
-    }
-
-
-@router.post("/wechat/login")
-def wechat_login(body: WechatLoginBody, db: Session = Depends(get_db)):
-    """
-    F3：未配置 WECHAT_APPID/SECRET 时，等价于开发登录。
-    后续接 code2session。
-    """
-    openid = f"wx-{body.code}" if body.code else "dev-openid-f3"
-    user = db.query(User).filter(User.openid == openid).one_or_none()
-    if not user:
-        # 无真实微信时仍落到演示账号，避免开发工具每次新建
-        user = ensure_demo_user(db)
-    token = create_access_token(user.id)
-    return {
-        "token": token,
-        "user": user_to_dict(user),
-        "mode": "dev-fallback",
     }

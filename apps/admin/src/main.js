@@ -96,10 +96,17 @@ function zhReason(reason, nameById = {}) {
   if (r === 'over_capacity_no_reassign') return '超容量且未服从调剂 · 资格赛';
   if (r === 'reassign_failed_no_seat') return '调剂失败 · 无空位';
   if (r === 'solo_gs_or_1000') return '独站大满贯/千禧 · 全进正赛';
+  if (r === 'voluntary_start_from_qual') return '自愿从资格赛打起';
+  if (r === 'reassigned_home_qual') return '调剂回本站资格赛';
   const m = r.match(/^reassigned_to_(.+)$/);
   if (m) {
     const name = nameById[m[1]] || m[1];
     return `调剂至「${name}」正赛`;
+  }
+  const mq = r.match(/^reassigned_qual_to_(.+)$/);
+  if (mq) {
+    const name = nameById[mq[1]] || mq[1];
+    return `调剂至「${name}」资格赛`;
   }
   return r;
 }
@@ -243,7 +250,7 @@ async function renderUsers() {
     <div class="panel">
       <div class="panel-toolbar">
         <label>搜索
-          <input id="user-q" placeholder="昵称 / 微信标识" style="min-width:240px" />
+          <input id="user-q" placeholder="昵称 / 账号标识" style="min-width:240px" />
         </label>
         <button class="btn secondary" id="user-search">搜索</button>
       </div>
@@ -255,7 +262,7 @@ async function renderUsers() {
       <p class="muted">共 ${payload.total} 人</p>
       <div class="table-wrap">
       <table>
-        <thead><tr><th>编号</th><th>昵称</th><th>微信标识</th><th>角色</th><th>钱包</th><th></th></tr></thead>
+        <thead><tr><th>编号</th><th>昵称</th><th>账号标识</th><th>角色</th><th>钱包</th><th></th></tr></thead>
         <tbody>
           ${(payload.users || [])
             .map(
@@ -580,6 +587,7 @@ async function renderRegistration() {
           </select>
         </label>
         <label class="inline"><input type="checkbox" id="reg-accept" checked /> 服从调剂</label>
+        <label class="inline"><input type="checkbox" id="reg-start-qual" /> 从资格赛打起</label>
         <button class="btn" id="reg-submit">报名</button>
       </div>
     </div>
@@ -587,7 +595,7 @@ async function renderRegistration() {
       <h2>本线赛事</h2>
       <div class="table-wrap">
       <table>
-        <thead><tr><th>站</th><th>级别</th><th>正赛容量</th><th>权重 α</th><th>候选容量</th><th>报名</th><th>正赛</th><th>资格赛</th></tr></thead>
+        <thead><tr><th>站</th><th>级别</th><th>正赛容量</th><th>权重 α</th><th>正赛候选</th><th>资候选</th><th>报名</th><th>正赛</th><th>资格赛</th></tr></thead>
         <tbody>
           ${(tourOptions || [])
             .map(
@@ -597,12 +605,13 @@ async function renderRegistration() {
             <td>${esc(t.capacity)}</td>
             <td>${Number(t.alpha || 0).toFixed(3)}</td>
             <td>${esc(t.candidateCapacity)}</td>
+            <td>${esc(t.qualCandidateCapacity ?? 0)}</td>
             <td>${esc(t.alive)}</td>
             <td>${esc(t.main)}</td>
             <td>${esc(t.qual)}</td>
           </tr>`
             )
-            .join('') || '<tr><td colspan="8" class="muted">无</td></tr>'}
+            .join('') || '<tr><td colspan="9" class="muted">无</td></tr>'}
         </tbody>
       </table>
       </div>
@@ -613,7 +622,7 @@ async function renderRegistration() {
       <table>
         <thead>
           <tr>
-            <th>用户</th><th>积分</th><th>报名站</th><th>当前站</th><th>签表</th><th>调剂</th>
+            <th>用户</th><th>积分</th><th>报名站</th><th>当前站</th><th>签表</th><th>调剂</th><th>自愿资</th>
             <th>预案排名</th><th>预案去向</th><th>预案签表</th><th>原因</th>
           </tr>
         </thead>
@@ -630,6 +639,7 @@ async function renderRegistration() {
               <td>${esc(stationLabel(e.currentTournamentId, nameById))}</td>
               <td>${chipDraw(e.draw)}</td>
               <td>${e.acceptReassign ? '是' : '否'}</td>
+              <td>${e.startFromQual ? '是' : '否'}</td>
               <td>${esc(p.rank ?? '')}</td>
               <td>${esc(stationLabel(p.toTournamentId, nameById))}</td>
               <td>${p.draw ? chipDraw(p.draw) : ''}</td>
@@ -637,7 +647,7 @@ async function renderRegistration() {
             </tr>`;
                   })
                   .join('')
-              : '<tr><td colspan="10" class="muted">暂无报名</td></tr>'
+              : '<tr><td colspan="11" class="muted">暂无报名</td></tr>'
           }
         </tbody>
       </table>
@@ -666,7 +676,8 @@ async function renderRegistration() {
       const res = await Admin.registerUser({
         userId: Number(document.getElementById('reg-user').value),
         tournamentId: document.getElementById('reg-tourney').value,
-        acceptReassign: document.getElementById('reg-accept').checked
+        acceptReassign: document.getElementById('reg-accept').checked,
+        startFromQual: document.getElementById('reg-start-qual').checked,
       });
       msg.hidden = false;
       msg.textContent = res.message || '报名成功';

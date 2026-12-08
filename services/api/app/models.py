@@ -16,7 +16,7 @@ class User(Base):
     avatar_url: Mapped[str] = mapped_column(String(255), default="")
     wallet: Mapped[float] = mapped_column(Float, default=0)
     role: Mapped[str] = mapped_column(String(16), default="player")  # player | admin
-    # 网页注册用户；微信/模拟账号可为空
+    # 网页注册用户必填；模拟账号可为空
     password_hash: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
 
 
@@ -87,6 +87,7 @@ class Entry(Base):
     day_index: Mapped[int] = mapped_column(Integer, default=1)
     revive_used: Mapped[bool] = mapped_column(Boolean, default=False)
     accept_reassign: Mapped[bool] = mapped_column(Boolean, default=True)
+    start_from_qual: Mapped[bool] = mapped_column(Boolean, default=False)
     tournament_points: Mapped[float] = mapped_column(Float, default=0)
     tournament_prize: Mapped[float] = mapped_column(Float, default=0)
     revive_eta: Mapped[Optional[float]] = mapped_column(Float, nullable=True)

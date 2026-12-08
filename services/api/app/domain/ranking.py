@@ -15,6 +15,8 @@ from app.domain.season_total import (
     SeasonTotalBreakdown,
     compute_season_total,
     is_grand_slam,
+    mandatory_1000_category_from_identity,
+    mandatory_1000_identity,
     normalize_rank_mode,
     window_bounds,
 )
@@ -87,9 +89,8 @@ def user_tournament_results(
     return out
 
 
-def _gs_calendar(db: Session, as_of: date, *, mode: str = MODE_WORLD) -> List[ResultRow]:
+def _window_events_and_tours(db: Session, as_of: date, *, mode: str):
     start, end = window_bounds(as_of, mode=mode)
-    rows: List[ResultRow] = []
     events = list(
         db.scalars(
             select(SeasonEvent).where(
@@ -98,6 +99,20 @@ def _gs_calendar(db: Session, as_of: date, *, mode: str = MODE_WORLD) -> List[Re
             )
         )
     )
+    tours = list(
+        db.scalars(
+            select(Tournament).where(
+                Tournament.end_date >= start,
+                Tournament.end_date <= end,
+            )
+        )
+    )
+    return start, end, events, tours
+
+
+def _gs_calendar(db: Session, as_of: date, *, mode: str = MODE_WORLD) -> List[ResultRow]:
+    start, end, events, tours = _window_events_and_tours(db, as_of, mode=mode)
+    rows: List[ResultRow] = []
     for ev in events:
         if not is_grand_slam(ev.name_zh or ev.name, ev.city or "", ev.level or ""):
             continue
@@ -116,15 +131,6 @@ def _gs_calendar(db: Session, as_of: date, *, mode: str = MODE_WORLD) -> List[Re
                 category="gs",
             )
         )
-    # 局内 Tournament 表中的大满贯（若有）
-    tours = list(
-        db.scalars(
-            select(Tournament).where(
-                Tournament.end_date >= start,
-                Tournament.end_date <= end,
-            )
-        )
-    )
     seen = {r.name.lower() for r in rows}
     for t in tours:
         if not is_grand_slam(t.name, t.city or "", t.level or ""):
@@ -144,6 +150,55 @@ def _gs_calendar(db: Session, as_of: date, *, mode: str = MODE_WORLD) -> List[Re
                 end_date=t.end_date,
                 category="gs",
             )
+        )
+    return rows
+
+
+def _mandatory_1000_calendar(
+    db: Session, as_of: date, *, mode: str = MODE_WORLD
+) -> List[ResultRow]:
+    """窗口内 ATP/WTA 强制 1000 赛历占位（供有排名者缺席计 0）。"""
+    start, end, events, tours = _window_events_and_tours(db, as_of, mode=mode)
+    rows: List[ResultRow] = []
+    seen_ids: set[str] = set()
+
+    def _add(name: str, city: str, level: str, tour: str, key: str, end_d) -> None:
+        if mode == MODE_WORLD and end_d and not (start < end_d <= end):
+            return
+        ident = mandatory_1000_identity(name, city, level or "1000", tour)
+        if not ident or ident in seen_ids:
+            return
+        seen_ids.add(ident)
+        rows.append(
+            ResultRow(
+                key=key,
+                points=0.0,
+                tour=tour or "",
+                level=level or "1000",
+                name=name,
+                city=city or "",
+                end_date=end_d,
+                category=mandatory_1000_category_from_identity(ident),
+            )
+        )
+
+    for ev in events:
+        _add(
+            ev.name_zh or ev.name,
+            ev.city or "",
+            ev.level or "1000",
+            ev.tour or "",
+            f"season-m1000-{ev.external_id or ev.id}",
+            ev.end_date,
+        )
+    for t in tours:
+        _add(
+            t.name,
+            t.city or "",
+            t.level or "1000",
+            t.tour or "",
+            f"tour-m1000-{t.id}",
+            t.end_date,
         )
     return rows
 
@@ -168,8 +223,17 @@ def compute_user_season_total(
     mode_u = normalize_rank_mode(mode)
     results = user_tournament_results(db, user_id, as_of=as_of)
     gs_events = _gs_calendar(db, as_of, mode=mode_u)
+    m1000_events = _mandatory_1000_calendar(db, as_of, mode=mode_u)
+    # 本线有过成绩/报名即视为有排名者：缺席强制 1000 站记 0
+    ranked = any((r.tour or "").upper() == tour_u for r in results) if tour_u else bool(results)
     return compute_season_total(
-        results, as_of=as_of, gs_events=gs_events, tour=tour_u, mode=mode_u
+        results,
+        as_of=as_of,
+        gs_events=gs_events,
+        mandatory_1000_events=m1000_events,
+        ranked=ranked,
+        tour=tour_u,
+        mode=mode_u,
     )
 
 
@@ -228,6 +292,7 @@ def season_leaderboard(
     refreshed = _refresh_live_week_settlements(db, as_of=as_of)
     start, _ = window_bounds(as_of, mode=mode_u)
     gs_events = _gs_calendar(db, as_of, mode=mode_u)
+    m1000_events = _mandatory_1000_calendar(db, as_of, mode=mode_u)
 
     user_ids = _user_ids_on_tour(db, tour_u)
     board = []
@@ -237,8 +302,15 @@ def season_leaderboard(
         if not user:
             continue
         results = user_tournament_results(db, uid, as_of=as_of)
+        ranked = any((r.tour or "").upper() == tour_u for r in results)
         breakdown = compute_season_total(
-            results, as_of=as_of, gs_events=gs_events, tour=tour_u, mode=mode_u
+            results,
+            as_of=as_of,
+            gs_events=gs_events,
+            mandatory_1000_events=m1000_events,
+            ranked=ranked,
+            tour=tour_u,
+            mode=mode_u,
         )
         row = {
             "userId": uid,
@@ -294,10 +366,13 @@ def season_leaderboard(
 
 REASON_LABELS = {
     "gs_force": "大满贯强制计入",
-    "gs_zero": "大满贯强制计 0（未报名）",
+    "gs_zero": "大满贯强制计 0（未参赛）",
     "atp_m1000": "ATP 强制 1000 配额",
+    "atp_m1000_zero": "ATP 强制 1000 计 0（有排名未参赛）",
     "wta_nc": "WTA 非合赛 1000",
+    "wta_nc_zero": "WTA 非合赛 1000 计 0（有排名未参赛）",
     "wta_c": "WTA 合赛 1000",
+    "wta_c_zero": "WTA 合赛 1000 计 0（有排名未参赛）",
     "fill": "其余最高分填补",
     "live": "本周进行中（即时分）",
     "year_end": "年终赛（额外一站）",

@@ -6,9 +6,9 @@
 
 选站规则（rule.md §3.5）：
 - 计入最多 18 站；年终赛事作为额外一站。
-- 大满贯须强制计入；未报名则强制计 0。
-- ATP：除蒙特卡洛外 8 站强制 1000 须计入其中 5 站；该 8 站不强制计 0。
-- WTA：非合赛 1000（多哈/迪拜/武汉）计 1；合赛 1000 计 6；该 10 站不强制计 0。
+- 大满贯须强制计入；未参赛则强制计 0。
+- ATP：除蒙特卡洛外 8 站强制 1000 须计入其中 5 站；有排名者若不参加某站则该站强制计 0，再从至多 8 站（含 0）中取最高 5 站。
+- WTA：非合赛 1000（多哈/迪拜/武汉）计 1；合赛 1000 计 6；有排名者若不参加某站则该站强制计 0，再按配额取最高分。
 """
 
 from __future__ import annotations
@@ -101,7 +101,7 @@ class CountedRow:
     points: float
     name: str
     category: str
-    reason: str  # gs_force | atp_m1000 | wta_nc | wta_c | fill | year_end | gs_zero
+    reason: str  # gs_force | gs_zero | atp_m1000 | atp_m1000_zero | wta_nc | wta_nc_zero | wta_c | wta_c_zero | fill | year_end
     force_zero: bool = False
 
 
@@ -172,6 +172,49 @@ def is_year_end(name: str, city: str = "", level: str = "") -> bool:
 
 def is_monte_carlo(name: str, city: str = "") -> bool:
     return _match_any(_blob(name, city), MONTE_CARLO_KEYS)
+
+
+def mandatory_1000_identity(
+    name: str, city: str = "", level: str = "", tour: str = ""
+) -> Optional[str]:
+    """强制 1000 站的稳定身份键（用于赛历占位与成绩匹配）。"""
+    if is_monte_carlo(name, city):
+        return None
+    if level and not _is_1000_level(level):
+        return None
+    tour_u = (tour or "").upper()
+    blob = _blob(name, city, level)
+
+    def _wta() -> Optional[str]:
+        idx = _match_group(blob, WTA_NON_COMBINED_1000_KEYS)
+        if idx is not None:
+            return f"wta_nc-{idx}"
+        idx = _match_group(blob, WTA_COMBINED_1000_KEYS)
+        if idx is not None:
+            return f"wta_c-{idx}"
+        return None
+
+    def _atp() -> Optional[str]:
+        idx = _match_group(blob, ATP_MANDATORY_1000_KEYS)
+        if idx is not None:
+            return f"atp_m1000-{idx}"
+        return None
+
+    if tour_u == "WTA":
+        return _wta()
+    if tour_u == "ATP":
+        return _atp()
+    return _wta() or _atp()
+
+
+def mandatory_1000_category_from_identity(ident: str) -> str:
+    if ident.startswith("atp_m1000"):
+        return "atp_m1000"
+    if ident.startswith("wta_nc"):
+        return "wta_nc"
+    if ident.startswith("wta_c"):
+        return "wta_c"
+    return "other"
 
 
 def _is_1000_level(level: str) -> bool:
@@ -354,11 +397,71 @@ def _take_top(pool: List[ResultRow], n: int) -> List[ResultRow]:
     return sorted(pool, key=lambda r: (-float(r.points), r.key))[: max(0, n)]
 
 
+def _quota_pool_with_ranked_zeros(
+    *,
+    played: List[ResultRow],
+    calendar: Sequence[ResultRow],
+    category: str,
+    ranked: bool,
+) -> List[ResultRow]:
+    """有排名者：赛历中缺席的强制 1000 站补 0，再与已打成绩合并成配额池。"""
+    if not ranked or not calendar:
+        return list(played)
+
+    cal = [e for e in calendar if (e.category or classify_result(e)) == category]
+    if not cal:
+        return list(played)
+
+    by_id: Dict[str, ResultRow] = {}
+    for r in played:
+        ident = mandatory_1000_identity(r.name, r.city, r.level, r.tour) or ""
+        if ident:
+            by_id[ident] = r
+
+    pool: List[ResultRow] = []
+    seen: set[str] = set()
+    for ev in cal:
+        ident = (
+            mandatory_1000_identity(ev.name, ev.city, ev.level, ev.tour)
+            or f"{category}-key:{ev.key}"
+        )
+        if ident in seen:
+            continue
+        seen.add(ident)
+        hit = by_id.get(ident)
+        if hit:
+            pool.append(hit)
+            continue
+        pool.append(
+            ResultRow(
+                key=ev.key,
+                points=0.0,
+                tour=ev.tour or "",
+                level=ev.level or "1000",
+                name=ev.name,
+                city=ev.city,
+                end_date=ev.end_date,
+                category=category,
+                force_zero=True,
+            )
+        )
+    for r in played:
+        ident = mandatory_1000_identity(r.name, r.city, r.level, r.tour) or ""
+        if ident and ident in seen:
+            continue
+        if r.key in {p.key for p in pool}:
+            continue
+        pool.append(r)
+    return pool
+
+
 def compute_season_total(
     results: Sequence[ResultRow],
     *,
     as_of: Optional[date] = None,
     gs_events: Optional[Sequence[ResultRow]] = None,
+    mandatory_1000_events: Optional[Sequence[ResultRow]] = None,
+    ranked: bool = True,
     base_slots: int = BASE_SLOTS,
     tour: Optional[str] = None,
     mode: str = MODE_WORLD,
@@ -368,6 +471,7 @@ def compute_season_total(
     tour: ATP | WTA。必填语义上分线计算；传入后只计该性别线成绩与对应强制规则。
     mode: world（滚动 52 周 + 同站替换）| champion（当年度）。
     gs_events: 窗口内应强制占位的大满贯赛历（仅需 key/name/end_date；无成绩则计 0）。
+    mandatory_1000_events: 窗口内强制 1000 赛历；有排名者（ranked）缺席则补 0 后再按配额取最高分。
     """
     as_of = as_of or date.today()
     mode_u = normalize_rank_mode(mode)
@@ -476,19 +580,39 @@ def compute_season_total(
             if r.key not in used:
                 _add(r, "gs_force")
 
-    # 2) 强制 1000 配额：按性别线只应用本线规则
+    # 2) 强制 1000 配额：有排名者缺席则补 0，再按配额取最高分
+    m1000_cal = list(mandatory_1000_events or [])
+    if tour_u:
+        m1000_cal = [e for e in m1000_cal if (e.tour or "").upper() == tour_u]
+    if mode_u == MODE_WORLD:
+        m1000_cal = [
+            e for e in m1000_cal if e.end_date is None or (start < e.end_date <= as_of)
+        ]
+    else:
+        m1000_cal = [
+            e
+            for e in m1000_cal
+            if e.end_date is None
+            or (e.end_date.year == as_of.year and e.end_date <= as_of)
+        ]
+
+    def _lock_quota(category: str, quota: int, reason: str) -> None:
+        played = [r for r in classified if r.category == category and r.key not in used]
+        pool = _quota_pool_with_ranked_zeros(
+            played=played,
+            calendar=m1000_cal,
+            category=category,
+            ranked=ranked,
+        )
+        for r in _take_top(pool, quota):
+            _add(r, f"{reason}_zero" if r.force_zero else reason)
+
     if tour_u != "WTA":
-        atp_pool = [r for r in classified if r.category == "atp_m1000" and r.key not in used]
-        for r in _take_top(atp_pool, ATP_MANDATORY_QUOTA):
-            _add(r, "atp_m1000")
+        _lock_quota("atp_m1000", ATP_MANDATORY_QUOTA, "atp_m1000")
 
     if tour_u != "ATP":
-        wta_nc = [r for r in classified if r.category == "wta_nc" and r.key not in used]
-        for r in _take_top(wta_nc, WTA_NON_COMBINED_QUOTA):
-            _add(r, "wta_nc")
-        wta_c = [r for r in classified if r.category == "wta_c" and r.key not in used]
-        for r in _take_top(wta_c, WTA_COMBINED_QUOTA):
-            _add(r, "wta_c")
+        _lock_quota("wta_nc", WTA_NON_COMBINED_QUOTA, "wta_nc")
+        _lock_quota("wta_c", WTA_COMBINED_QUOTA, "wta_c")
 
     # 3) 年终赛先抽出，作为 18 站之外的额外一站
     year_ends = [r for r in classified if r.category == "year_end" and r.key not in used]

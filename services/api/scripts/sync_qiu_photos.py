@@ -1,4 +1,4 @@
-"""同步丘网球员头像到 API static 与小程序 assets，并更新 players_manifest。
+"""同步丘网球员头像到 API static，并更新 players_manifest。
 
 用法（在 services/api 下）:
   env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy \\
@@ -29,9 +29,7 @@ from app.crawl.live_tennis_photos import (
 from app.crawl.photo_io import save_image as _save_image
 
 ROOT = Path(__file__).resolve().parents[1]
-REPO = ROOT.parents[1]
 API_PLAYERS = ROOT / "static" / "players"
-MP_PLAYERS = REPO / "apps" / "miniprogram" / "assets" / "players"
 MANIFEST_PATH = ROOT / "data" / "players_manifest.json"
 ZH_CACHE_PATH = ROOT / "data" / "player_zh_cache.json"
 DB_PATH = ROOT / "survivor_f3.db"
@@ -146,24 +144,18 @@ def fetch_bytes(code: str) -> Tuple[Optional[bytes], str]:
 
 def save_png(raw: bytes, stem: str) -> bool:
     API_PLAYERS.mkdir(parents=True, exist_ok=True)
-    MP_PLAYERS.mkdir(parents=True, exist_ok=True)
     dest = API_PLAYERS / f"{stem}.png"
     if not _save_image(raw, dest):
         return False
-    data = dest.read_bytes()
-    (MP_PLAYERS / f"{stem}.png").write_bytes(data)
     return dest.is_file() and dest.stat().st_size > 500
 
 
 def copy_stem(src_stem: str, dest_stem: str) -> bool:
     src = API_PLAYERS / f"{src_stem}.png"
     if not src.is_file():
-        src = MP_PLAYERS / f"{src_stem}.png"
-    if not src.is_file():
         return False
     data = src.read_bytes()
     (API_PLAYERS / f"{dest_stem}.png").write_bytes(data)
-    (MP_PLAYERS / f"{dest_stem}.png").write_bytes(data)
     return True
 
 
@@ -213,7 +205,6 @@ def unique_code(codes: Iterable[str]) -> Optional[str]:
 def main() -> None:
     _drop_proxies()
     API_PLAYERS.mkdir(parents=True, exist_ok=True)
-    MP_PLAYERS.mkdir(parents=True, exist_ok=True)
 
     errors: List[str] = []
     portraits = load_cached_portraits()
@@ -429,24 +420,6 @@ def main() -> None:
     MANIFEST_PATH.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    slim = {
-        k: {
-            "id": v.get("id"),
-            "name": v.get("name"),
-            "nameZh": v.get("nameZh"),
-            "tour": v.get("tour"),
-            "rank": v.get("rank"),
-            "qiuCode": v.get("qiuCode"),
-            "photo": v.get("photo"),
-            "hasPhoto": v.get("hasPhoto"),
-            "photoSource": v.get("photoSource"),
-        }
-        for k, v in players.items()
-    }
-    (MP_PLAYERS / "manifest.json").write_text(
-        json.dumps(slim, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-
     summary = {
         "cachedDrawPortraits": cached_n,
         "calendarHarvested": harvested_n,

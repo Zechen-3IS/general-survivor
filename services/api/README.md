@@ -2,7 +2,7 @@
 
 玩家网页见 [`apps/web`](../../apps/web)：昵称+密码注册/登录（`POST /auth/register`、`POST /auth/login`）。
 
-## 独立管理台（与小程序分离）
+## 独立管理台
 
 浏览器打开：`http://127.0.0.1:8001/admin-ui/`  
 登录：`admin` / `admin`（`ADMIN_USERNAME` / `ADMIN_PASSWORD`）

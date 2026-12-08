@@ -112,7 +112,7 @@ def list_season_events(
                 "surface": e.surface,
                 "startDate": e.start_date.isoformat(),
                 "endDate": e.end_date.isoformat(),
-                # 丘网巡回赛周周一；小程序归周优先用这个，避免迪拜/IW 同 ISO 周
+                # 丘网巡回赛周周一；赛历归周优先用这个，避免迪拜/IW 同 ISO 周
                 "weekStart": week_start.isoformat() if week_start else e.start_date.isoformat(),
                 "status": e.status,
                 "source": e.source,

@@ -38,7 +38,7 @@ app.include_router(admin.router)
 app.include_router(admin_dev.router)
 app.include_router(revive.router)
 
-# 独立管理台静态页（与小程序分离）
+# 独立管理台静态页
 _API_ROOT = Path(__file__).resolve().parents[1]  # .../services/api 或 ~/survivor-api
 _ADMIN_CANDIDATES = [
     Path(__file__).resolve().parents[3] / "apps" / "admin",  # 仓库根/apps/admin
@@ -73,6 +73,8 @@ def _ensure_sqlite_columns() -> None:
         entry_cols = [r[1] for r in conn.execute(text("PRAGMA table_info(entries)")).fetchall()]
         if "accept_reassign" not in entry_cols:
             conn.execute(text("ALTER TABLE entries ADD COLUMN accept_reassign BOOLEAN DEFAULT 1"))
+        if "start_from_qual" not in entry_cols:
+            conn.execute(text("ALTER TABLE entries ADD COLUMN start_from_qual BOOLEAN DEFAULT 0"))
         entry_alters = {
             "tournament_points": "ALTER TABLE entries ADD COLUMN tournament_points FLOAT DEFAULT 0",
             "tournament_prize": "ALTER TABLE entries ADD COLUMN tournament_prize FLOAT DEFAULT 0",
@@ -81,6 +83,7 @@ def _ensure_sqlite_columns() -> None:
             "prize_eligible": "ALTER TABLE entries ADD COLUMN prize_eligible BOOLEAN DEFAULT 1",
             "original_tournament_id": "ALTER TABLE entries ADD COLUMN original_tournament_id VARCHAR(64)",
             "registered_at_ms": "ALTER TABLE entries ADD COLUMN registered_at_ms INTEGER DEFAULT 0",
+            "start_from_qual": "ALTER TABLE entries ADD COLUMN start_from_qual BOOLEAN DEFAULT 0",
         }
         for name, ddl in entry_alters.items():
             if name not in entry_cols and name != "accept_reassign":

@@ -16,6 +16,7 @@ from app.domain.registration import (
     TourSpec,
     allocate_slot_entries,
     compute_candidate_capacities,
+    compute_slot_capacities,
     provisional_draw_for_register,
 )
 from app.models import CalendarSlot, Entry, Match, Tournament, User
@@ -336,14 +337,16 @@ def _specs(tours: List[Tournament]) -> List[TourSpec]:
 
 def live_candidate_capacity_for_tournament(
     db: Session, tour: Tournament
-) -> tuple[int, int, float]:
-    """按当前本线存活报名人数即时计算本站正赛候选容量。
+) -> tuple[int, int, float, int]:
+    """按当前本线存活报名人数即时计算本站正赛/资格赛候选容量。
 
-    返回 (c_i, 本线报名总数 n, α_i)。
-    开放报名、同周多站时：c_i = min(⌊α_i n⌋, m_i)；否则回退库内字段。
+    返回 (正赛候选 c_i, 本线报名总数 n, α_i, 资格赛候选 d_i)。
+    t_i=max{⌊α_i n⌋, M_i}；人少时 c_i=m_i、d_i=q_i。
     """
+    from app.domain.registration import compute_slot_capacities
+
     if not tour or not tour.slot_id or not tour.tour:
-        return int(tour.candidate_capacity or 0), int(tour.entry_count or 0), 0.0
+        return int(tour.candidate_capacity or 0), int(tour.entry_count or 0), 0.0, 0
     line = tours_in_slot_line(db, tour.slot_id, (tour.tour or "").upper())
     if not line:
         line = [tour]
@@ -358,10 +361,11 @@ def live_candidate_capacity_for_tournament(
             )
             or 0
         )
-    c_map, alpha, _m = compute_candidate_capacities(specs, n)
-    c = int(c_map.get(tour.id, tour.candidate_capacity or 0))
+    c_map, d_map, alpha, _m, _t = compute_slot_capacities(specs, n)
+    c = int(c_map.get(tour.id, tour.capacity or tour.candidate_capacity or 0))
+    d = int(d_map.get(tour.id, 0))
     a = float(alpha.get(tour.id, 0.0))
-    return c, int(n), a
+    return c, int(n), a, d
 
 
 def _rank_points(db: Session, user_id: int, *, tour: str = "ATP") -> float:
@@ -401,6 +405,7 @@ def build_applicants(db: Session, tours: List[Tournament]) -> List[Applicant]:
                 accept_reassign=bool(getattr(e, "accept_reassign", True)),
                 rank_points=_rank_points(db, e.user_id, tour=tour_line),
                 user_id_tiebreak=e.user_id,
+                start_from_qual=bool(getattr(e, "start_from_qual", False)),
             )
         )
     return out
@@ -522,6 +527,7 @@ def _result_payload(
                 "reason": p.reason,
                 "rank": p.rank,
                 "acceptReassign": p.accept_reassign,
+                "startFromQual": bool(getattr(p, "start_from_qual", False)),
                 "rankPoints": p.rank_points,
             }
             for p in result.plans
@@ -536,7 +542,7 @@ def registration_board(db: Session, slot_id: str, tour_line: str) -> dict:
     specs = _specs(tours)
     applicants = build_applicants(db, tours)
     n = len(applicants)
-    c_map, alpha, m = compute_candidate_capacities(specs, n)
+    c_map, d_map, alpha, m, _t_map = compute_slot_capacities(specs, n)
     preview = allocate_slot_entries(
         slot_id=slot_id,
         tour_line=tour_line.upper(),
@@ -577,6 +583,7 @@ def registration_board(db: Session, slot_id: str, tour_line: str) -> dict:
                 "level": t.level,
                 "capacity": t.capacity,
                 "candidateCapacity": c_map.get(t.id, t.candidate_capacity),
+                "qualCandidateCapacity": d_map.get(t.id, 0),
                 "alpha": alpha.get(t.id, 0),
                 "alive": int(alive_n),
                 "main": int(main_n),
@@ -598,6 +605,7 @@ def registration_board(db: Session, slot_id: str, tour_line: str) -> dict:
                 "currentTournamentId": e.tournament_id if e else a.registered_tournament_id,
                 "draw": e.draw if e else "",
                 "acceptReassign": a.accept_reassign,
+                "startFromQual": bool(a.start_from_qual),
                 "rankPoints": a.rank_points,
                 "proposed": {
                     "toTournamentId": plan.to_tournament_id,
@@ -633,6 +641,7 @@ def admin_register_user(
     user_id: int,
     tournament_id: str,
     accept_reassign: bool = True,
+    start_from_qual: bool = False,
 ) -> Tuple[Entry, str]:
     from datetime import date as _date
 
@@ -687,6 +696,7 @@ def admin_register_user(
             target=TourSpec(tour.id, tour.name, tour.level or "", int(tour.capacity or 0)),
             line_alive_count_after=line_before + 1,
             target_alive_before=int(target_before),
+            start_from_qual=bool(start_from_qual),
         )
 
     now = int(time.time() * 1000)
@@ -698,7 +708,8 @@ def admin_register_user(
         status="alive",
         day_index=_day_index_for(db, tournament_id, "main" if draw == "pending" else draw),
         revive_used=False,
-        accept_reassign=accept_reassign,
+        accept_reassign=False if start_from_qual else accept_reassign,
+        start_from_qual=bool(start_from_qual),
         original_tournament_id=tournament_id,
         registered_at_ms=now,
     )

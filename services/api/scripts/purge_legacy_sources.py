@@ -16,7 +16,6 @@ from app.models import SeasonEvent
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
-MP_MANIFEST = ROOT.parents[1] / "apps" / "miniprogram" / "assets" / "players" / "manifest.json"
 MANIFEST = DATA / "players_manifest.json"
 
 _FORBIDDEN = re.compile(r"espn|wtaofficial|wtatennis|espncdn", re.I)
@@ -97,22 +96,6 @@ def purge_manifest(*, dry_run: bool = False) -> dict:
     )
     if not dry_run:
         MANIFEST.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        slim = {
-            k: {
-                "id": v.get("id"),
-                "name": v.get("name"),
-                "nameZh": v.get("nameZh"),
-                "tour": v.get("tour"),
-                "rank": v.get("rank"),
-                "qiuCode": v.get("qiuCode"),
-                "photo": v.get("photo"),
-                "hasPhoto": v.get("hasPhoto"),
-                "photoSource": v.get("photoSource"),
-            }
-            for k, v in cleaned.items()
-        }
-        MP_MANIFEST.parent.mkdir(parents=True, exist_ok=True)
-        MP_MANIFEST.write_text(json.dumps(slim, ensure_ascii=False, indent=2), encoding="utf-8")
     return {"manifestMerged": merged, "manifestPlayers": len(cleaned)}
 
 

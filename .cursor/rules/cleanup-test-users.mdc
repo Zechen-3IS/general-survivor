@@ -1,0 +1,13 @@
+---
+description: After any test registration against live/local API, delete the test users and related rows
+alwaysApply: true
+---
+
+# Clean up test accounts
+
+When verifying auth, shop, blurbs, or other flows by **registering new nicknames** against the live Aliyun API or a shared DB:
+
+1. Prefer reusing an existing real player account if the user already has one; do not leave throwaway nicknames behind.
+2. If a temporary test account must be created (`图例*`, `blurbscreen*`, `whoami*`, `test*`, timestamped nicknames, etc.), **delete it before ending the task**, including related `entries` / picks / revive cards / other `user_id` rows.
+3. Live DB path on ECS: `sqlite:////var/lib/survivor-api/survivor.db` (service user `survivor`). Keep real players (e.g. `旧纳琛`) unless the user explicitly asks to wipe them.
+4. Do not leave ranking/board polluted with agent-created test nicknames.

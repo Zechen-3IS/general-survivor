@@ -26,6 +26,7 @@ router = APIRouter(tags=["entries"])
 
 class RegisterBody(BaseModel):
     acceptReassign: bool = Field(default=True)
+    startFromQual: bool = Field(default=False)
 
 
 def _alive_entries_for_user(db: Session, user_id: int) -> List[Entry]:
@@ -47,6 +48,7 @@ def my_entries(user: User = Depends(get_current_user), db: Session = Depends(get
                 **entry_to_dict(e, t.name if t else ""),
                 "tour": t.tour if t else "",
                 "acceptReassign": e.accept_reassign,
+                "startFromQual": bool(getattr(e, "start_from_qual", False)),
             }
         )
     return {"entries": rows}
@@ -67,7 +69,7 @@ def register_tournament(
     tour = db.get(Tournament, tournament_id)
     if not tour:
         raise HTTPException(status_code=404, detail="赛事不存在")
-    ok, reason = tournament_accepts_registration(tour, today=today)
+    ok, reason = tournament_accepts_registration(tour, today=today, db=db)
     if not ok:
         raise HTTPException(status_code=400, detail=reason)
 
@@ -119,7 +121,11 @@ def register_tournament(
             ),
             line_alive_count_after=int(line_before) + 1,
             target_alive_before=int(target_before),
+            start_from_qual=bool(body.startFromQual),
         )
+
+    if body.startFromQual and draw != "pending":
+        draw, alloc_reason = "qual", "voluntary_start_from_qual"
 
     day_index = _day_index_for(
         db, tournament_id, "main" if draw == "pending" else draw
@@ -133,7 +139,8 @@ def register_tournament(
         status="alive",
         day_index=day_index,
         revive_used=False,
-        accept_reassign=body.acceptReassign,
+        accept_reassign=False if body.startFromQual else body.acceptReassign,
+        start_from_qual=bool(body.startFromQual),
         original_tournament_id=tournament_id,
         registered_at_ms=int(time.time() * 1000),
     )
@@ -156,11 +163,16 @@ def register_tournament(
     db.refresh(entry)
 
     if draw == "pending":
-        message = "报名成功（提前报名 · 开赛前统一调剂正赛/资格赛）"
+        if body.startFromQual:
+            message = "报名成功（从本站资格赛打起 · 开赛前统一落位）"
+        else:
+            message = "报名成功（提前报名 · 开赛前统一调剂正赛/资格赛）"
     else:
         draw_label = "正赛" if draw == "main" else "资格赛"
         hint = ""
-        if draw == "qual" and body.acceptReassign:
+        if body.startFromQual:
+            hint = "；已选择从本站资格赛打起"
+        elif draw == "qual" and body.acceptReassign:
             hint = "；已勾选服从调剂，待执行调剂后可能转入其他站正赛"
         elif draw == "qual":
             hint = "；未服从调剂，留在本站资格赛"
@@ -171,6 +183,7 @@ def register_tournament(
             **entry_to_dict(entry, tour.name),
             "tour": tour.tour,
             "acceptReassign": entry.accept_reassign,
+            "startFromQual": bool(entry.start_from_qual),
         },
         "message": message,
         "allocateReason": alloc_reason,
