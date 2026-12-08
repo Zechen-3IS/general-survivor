@@ -378,16 +378,22 @@ def _specs(tours: List[Tournament]) -> List[TourSpec]:
 
 def live_candidate_capacity_for_tournament(
     db: Session, tour: Tournament
-) -> tuple[int, int, float, int]:
+) -> tuple[int, int, float, int, int]:
     """按当前本线存活报名人数即时计算本站正赛/资格赛候选容量。
 
-    返回 (正赛候选 c_i, 本线报名总数 n, α_i, 资格赛候选 d_i)。
+    返回 (正赛候选 c_i, 本线报名总数 n, α_i, 资格赛候选 d_i, 本线站数 k)。
     t_i=max{⌊α_i n⌋, M_i}；人少时 c_i=m_i、d_i=q_i。
     """
     from app.domain.registration import compute_slot_capacities
 
     if not tour or not tour.slot_id or not tour.tour:
-        return int(tour.candidate_capacity or 0), int(tour.entry_count or 0), 0.0, 0
+        return (
+            int(tour.candidate_capacity or 0),
+            int(tour.entry_count or 0),
+            0.0,
+            0,
+            1,
+        )
     line = tours_in_slot_line(db, tour.slot_id, (tour.tour or "").upper())
     if not line:
         line = [tour]
@@ -406,7 +412,7 @@ def live_candidate_capacity_for_tournament(
     c = int(c_map.get(tour.id, tour.capacity or tour.candidate_capacity or 0))
     d = int(d_map.get(tour.id, 0))
     a = float(alpha.get(tour.id, 0.0))
-    return c, int(n), a, d
+    return c, int(n), a, d, len(line)
 
 
 def _rank_points(db: Session, user_id: int, *, tour: str = "ATP") -> float:

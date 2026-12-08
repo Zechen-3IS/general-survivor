@@ -595,17 +595,24 @@ async function renderTournament(params) {
     const candidateCap = t.candidateCapacity ?? t.capacity ?? '—';
     const qualCap = t.qualCandidateCapacity;
     const lineAlive = t.lineAliveCount;
-    // 调剂开始前不展示单站「报名 n」；只留本线总人数与候选容量
+    const lineStations = t.lineTournamentCount;
+    // 调剂开始前不展示单站「报名 n」；报名总览用「本周 x 站共报名 n 人」
     const showStationEntry = openPlay || t.showStationEntryCount === true;
+    const weekRegLabel =
+      typeof lineAlive === 'number' && typeof lineStations === 'number'
+        ? `本周${esc(lineStations)}站共报名${esc(lineAlive)}人`
+        : typeof lineAlive === 'number'
+          ? `本周共报名${esc(lineAlive)}人`
+          : '';
     const headCountLabel = openPlay
       ? `参赛 ${esc(headCount ?? 0)} 人`
       : [
+          weekRegLabel,
           showStationEntry && typeof t.entryCount === 'number'
-            ? `报名 ${esc(t.entryCount)}`
+            ? `本站 ${esc(t.entryCount)}`
             : '',
           `正赛候选 ${esc(candidateCap)}`,
           typeof qualCap === 'number' && qualCap > 0 ? `资格赛候选 ${esc(qualCap)}` : '',
-          typeof lineAlive === 'number' ? `本线共 ${esc(lineAlive)} 人` : '',
         ]
           .filter(Boolean)
           .join(' · ');

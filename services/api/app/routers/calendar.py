@@ -259,12 +259,13 @@ def tournament_detail(
     no_formal_reg, _ = registration_policy_closed(t, db=db)
     # 开放报名站：正赛候选容量按当前本线报名即时重算（勿用物化时的写死值）
     if not no_formal_reg:
-        live_c, line_n, live_alpha, live_q = live_candidate_capacity_for_tournament(
-            db, t
+        live_c, line_n, live_alpha, live_q, line_k = (
+            live_candidate_capacity_for_tournament(db, t)
         )
         payload["candidateCapacity"] = live_c
         payload["qualCandidateCapacity"] = live_q
         payload["lineAliveCount"] = line_n
+        payload["lineTournamentCount"] = line_k
         payload["alpha"] = live_alpha
         payload["mainDrawCapacity"] = int(t.capacity or 0)
         # 调剂开始前：不暴露单站报名人数，只保留本线总人数
