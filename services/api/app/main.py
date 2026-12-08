@@ -8,7 +8,7 @@ from sqlalchemy import text
 
 from app.core.config import get_settings
 from app.core.db import Base, SessionLocal, engine
-from app.routers import admin, admin_dev, auth, calendar, entries, me, picks, revive
+from app.routers import admin, admin_dev, auth, calendar, doubles, entries, me, picks, revive
 from app.seed import (
     cleanup_demo_tournament,
     ensure_toronto_matches,
@@ -37,6 +37,7 @@ app.include_router(entries.router)
 app.include_router(admin.router)
 app.include_router(admin_dev.router)
 app.include_router(revive.router)
+app.include_router(doubles.router)
 
 # 独立管理台静态页
 _API_ROOT = Path(__file__).resolve().parents[1]  # .../services/api 或 ~/survivor-api
@@ -110,9 +111,29 @@ def _ensure_sqlite_columns() -> None:
             "last_synced_at_ms": "ALTER TABLE matches ADD COLUMN last_synced_at_ms INTEGER DEFAULT 0",
             "admin_override": "ALTER TABLE matches ADD COLUMN admin_override BOOLEAN DEFAULT 0",
             "start_at_ms": "ALTER TABLE matches ADD COLUMN start_at_ms INTEGER DEFAULT 0",
+            "discipline": "ALTER TABLE matches ADD COLUMN discipline VARCHAR(16) DEFAULT 'singles'",
+            "player_a2_id": "ALTER TABLE matches ADD COLUMN player_a2_id VARCHAR(64)",
+            "player_a2_name": "ALTER TABLE matches ADD COLUMN player_a2_name VARCHAR(64)",
+            "player_b2_id": "ALTER TABLE matches ADD COLUMN player_b2_id VARCHAR(64)",
+            "player_b2_name": "ALTER TABLE matches ADD COLUMN player_b2_name VARCHAR(64)",
+            "team_a_id": "ALTER TABLE matches ADD COLUMN team_a_id VARCHAR(128)",
+            "team_b_id": "ALTER TABLE matches ADD COLUMN team_b_id VARCHAR(128)",
+            "winner_team_id": "ALTER TABLE matches ADD COLUMN winner_team_id VARCHAR(128)",
         }
         for name, ddl in match_alters.items():
             if name not in match_cols:
+                conn.execute(text(ddl))
+
+        tour_cols = [
+            r[1] for r in conn.execute(text("PRAGMA table_info(tournaments)")).fetchall()
+        ]
+        tour_alters = {
+            "doubles_score_ladder_json": "ALTER TABLE tournaments ADD COLUMN doubles_score_ladder_json TEXT DEFAULT '[]'",
+            "doubles_prize_ladder_json": "ALTER TABLE tournaments ADD COLUMN doubles_prize_ladder_json TEXT DEFAULT '[]'",
+            "doubles_bye_n": "ALTER TABLE tournaments ADD COLUMN doubles_bye_n INTEGER DEFAULT 0",
+        }
+        for name, ddl in tour_alters.items():
+            if name not in tour_cols:
                 conn.execute(text(ddl))
 
         season_cols = [

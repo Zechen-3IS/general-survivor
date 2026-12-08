@@ -162,6 +162,15 @@ def register_tournament(
         raise
     db.refresh(entry)
 
+    if draw != "pending":
+        try:
+            from app.domain.doubles_entry_ops import ensure_doubles_seat_for_singles_entry
+
+            ensure_doubles_seat_for_singles_entry(db, entry, tournament=tour)
+            db.commit()
+        except Exception:
+            db.rollback()
+
     if draw == "pending":
         if body.startFromQual:
             message = "报名成功（从本站资格赛打起 · 开赛前统一落位）"

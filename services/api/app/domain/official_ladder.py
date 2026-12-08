@@ -339,14 +339,20 @@ def build_ladder_for_tour(
     draw_id: str = "",
     year: int = 0,
     use_survivor_schedule: bool = True,
+    discipline: str = "singles",
 ) -> OfficialLadder:
     tour_u = (tour or "ATP").upper()
-    key = "男单" if tour_u == "ATP" else "女单"
+    disc = (discipline or "singles").lower()
+    if disc == "doubles":
+        key = "男双" if tour_u == "ATP" else "女双"
+    else:
+        key = "男单" if tour_u == "ATP" else "女单"
     rows = pap_sections.get(key) or []
     if not rows:
         raise ValueError(f"PAP 无 {key} 分区")
     day_rounds = None
-    if use_survivor_schedule and draw_id and year:
+    # 双打日程暂按轮次一日展开（无独立幸存者双打日表时）
+    if disc == "singles" and use_survivor_schedule and draw_id and year:
         raw = fetch_survivor_day_rounds(draw_id, year, tour=tour_u)
         if raw:
             day_rounds = raw

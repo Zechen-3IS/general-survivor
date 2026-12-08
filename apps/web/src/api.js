@@ -149,6 +149,62 @@ export const Api = {
       }),
     );
   },
+  getDoublesMe(tournamentId) {
+    return withAuth(() =>
+      request(`/tournaments/${encodeURIComponent(tournamentId)}/doubles/me`),
+    );
+  },
+  submitDoublesDay1(tournamentId, body) {
+    return withAuth(() =>
+      request(`/tournaments/${encodeURIComponent(tournamentId)}/doubles/day1`, {
+        method: 'POST',
+        body,
+      }),
+    );
+  },
+  getDoublesIndividualRank(tour = 'ATP', limit = 100) {
+    return request(
+      `/rankings/doubles/individual?tour=${encodeURIComponent(tour)}&limit=${limit}`,
+    ).then(ensureOk);
+  },
+  getDoublesMyRank(tour = 'ATP') {
+    return withAuth(() =>
+      request(`/rankings/doubles/me?tour=${encodeURIComponent(tour)}`),
+    );
+  },
+  getDoublesTeamRank(tour = 'ATP', limit = 50) {
+    return request(
+      `/rankings/doubles/teams?tour=${encodeURIComponent(tour)}&limit=${limit}`,
+    ).then(ensureOk);
+  },
+  getDoublesPickBoard(tournamentId) {
+    return withAuth(() =>
+      request(`/tournaments/${encodeURIComponent(tournamentId)}/doubles/pick-board`),
+    );
+  },
+  submitDoublesPick(tournamentId, body) {
+    return withAuth(() =>
+      request(`/tournaments/${encodeURIComponent(tournamentId)}/doubles/pick`, {
+        method: 'POST',
+        body,
+      }),
+    );
+  },
+  getDoublesReviveEligibility(tournamentId) {
+    return withAuth(() =>
+      request(
+        `/tournaments/${encodeURIComponent(tournamentId)}/doubles/revive-eligibility`,
+      ),
+    );
+  },
+  useDoublesRevive(tournamentId, cardId) {
+    const q = cardId ? `?cardId=${encodeURIComponent(cardId)}` : '';
+    return withAuth(() =>
+      request(`/tournaments/${encodeURIComponent(tournamentId)}/doubles/revive${q}`, {
+        method: 'POST',
+      }),
+    );
+  },
   withdrawTournament(tournamentId) {
     return withAuth(() =>
       request(`/tournaments/${encodeURIComponent(tournamentId)}/entries/me`, {

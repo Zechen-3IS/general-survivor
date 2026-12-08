@@ -406,6 +406,147 @@ function boardListHtml(rows) {
 }
 
 /* ---------- Tournament ---------- */
+async function renderDoublesPanel(tournamentId, onDone) {
+  const hint = document.getElementById('doubles-hint');
+  const body = document.getElementById('doubles-body');
+  if (!hint || !body) return;
+  try {
+    const boardRes = await Api.getDoublesPickBoard(tournamentId);
+    const d = boardRes.data || {};
+    const st = d.status;
+    const stZh =
+      st === 'paired'
+        ? '已配对'
+        : st === 'pending_pair'
+          ? '待队友互选'
+          : st === 'failed_pair'
+            ? '配对失败'
+            : '待首日选队友';
+    hint.textContent = `状态：${stZh} · 第 ${d.dayIndex || 1} 日 · 个人分 ${d.personalPoints ?? 0} · 组合线 ${d.coeffPoints ?? 0}`;
+    if (st === 'failed_pair') {
+      body.innerHTML = `<p style="margin:8px 0 0">配对失败：对方未互选你。</p>`;
+      return;
+    }
+    if (d.playStatus === 'eliminated') {
+      body.innerHTML = `<p style="margin:8px 0 0">已出局。可尝试使用双打复活卡。</p>
+        <button type="button" class="btn ghost" id="d-revive">查看复活</button>`;
+      document.getElementById('d-revive')?.addEventListener('click', async () => {
+        try {
+          const elig = await Api.getDoublesReviveEligibility(tournamentId);
+          const info = elig.data || {};
+          if (!info.ok) {
+            toast(info.reason || '不可复活');
+            return;
+          }
+          const card = (info.usableCards || [])[0];
+          if (!card) {
+            toast('无可用卡');
+            return;
+          }
+          if (!confirm(`使用「${card.label || card.id}」复活？代选 ${info.autoPick?.teamName || ''}`)) return;
+          const r = await Api.useDoublesRevive(tournamentId, card.id);
+          toast((r.data && r.data.message) || '复活成功');
+          onDone?.();
+        } catch (err) {
+          toast(err.message || '复活失败');
+        }
+      });
+      return;
+    }
+
+    const matches = d.matches || [];
+    const consumed = new Set(d.consumedTeamIds || []);
+    const partnerBlock = d.needPartner
+      ? `<label style="display:block;margin:8px 0">队友
+          <select id="d-partner">
+            ${(d.partners || [])
+              .map(
+                (p) =>
+                  `<option value="${esc(p.userId)}">${esc(p.nickname)} (#${esc(p.userId)})</option>`,
+              )
+              .join('') || '<option value="">暂无其他席位</option>'}
+          </select>
+        </label>
+        <p class="muted" style="margin:0 0 8px">须与队友互选，并各自提交主选组合。</p>`
+      : d.partnerUserId
+        ? `<p style="margin:8px 0">队友用户 #${esc(d.partnerUserId)}</p>`
+        : '';
+
+    const matchHtml =
+      matches
+        .map((m) => {
+          const sides = [m.teamA, m.teamB].filter(Boolean);
+          return `<div class="d-match" style="border-top:1px solid var(--line-soft);padding:10px 0">
+            <div class="muted" style="font-size:0.82rem">${esc(m.status)} · ${esc(m.court || '')} ${esc(m.scoreText || '')}</div>
+            <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:6px">
+              ${sides
+                .map((side) => {
+                  const tid = side.teamId || '';
+                  const disabled = consumed.has(tid);
+                  return `<button type="button" class="btn ghost sm d-pick-team" data-match="${esc(m.id)}" data-team="${esc(tid)}" ${disabled ? 'disabled' : ''}>${esc(side.label || tid)}${disabled ? '（已用）' : ''}</button>`;
+                })
+                .join('')}
+            </div>
+          </div>`;
+        })
+        .join('') || `<p class="muted">暂无第 ${esc(d.dayIndex || 1)} 日双打赛程。</p>`;
+
+    body.innerHTML = `${partnerBlock}
+      <div id="d-matches">${matchHtml}</div>
+      <p class="muted" id="d-selected" style="margin:8px 0"></p>
+      <button type="button" class="btn" id="d-submit" disabled>提交双打选人</button>`;
+
+    let selected = d.currentPick
+      ? { matchId: d.currentPick.mainMatchId, teamId: d.currentPick.mainTeamId }
+      : null;
+    const syncSel = () => {
+      const el = document.getElementById('d-selected');
+      const btn = document.getElementById('d-submit');
+      if (selected) {
+        if (el) el.textContent = `已选：${selected.matchId} / ${selected.teamId}`;
+        if (btn) btn.disabled = false;
+      }
+    };
+    syncSel();
+    body.querySelectorAll('.d-pick-team').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        selected = {
+          matchId: btn.getAttribute('data-match'),
+          teamId: btn.getAttribute('data-team'),
+        };
+        syncSel();
+      });
+    });
+    document.getElementById('d-submit')?.addEventListener('click', async () => {
+      if (!selected) return;
+      const payload = {
+        mainMatchId: selected.matchId,
+        mainTeamId: selected.teamId,
+      };
+      if (d.needPartner) {
+        payload.partnerUserId = Number(document.getElementById('d-partner')?.value || 0);
+        if (!payload.partnerUserId) {
+          toast('请选择队友');
+          return;
+        }
+      }
+      try {
+        const r = await Api.submitDoublesPick(tournamentId, payload);
+        toast((r.data && r.data.message) || '已提交');
+        onDone?.();
+      } catch (err) {
+        toast(err.message || '提交失败');
+      }
+    });
+  } catch (err) {
+    hint.textContent =
+      err.message && /席位/.test(err.message)
+        ? '单打落位后自动获得本站双打席。'
+        : err.message || '暂无双打席位。';
+    body.innerHTML = '';
+  }
+}
+
 async function renderTournament(params) {
   if (!requireAuth(`/tournament?id=${params.id || ''}`)) return;
   const id = params.id;
@@ -516,6 +657,11 @@ async function renderTournament(params) {
         <p class="muted" id="revive-hint" style="margin-top:0">加载复活资格…</p>
         <div class="revive-grid" id="revive-cards"></div>
       </div>
+      <div class="panel" id="doubles-panel">
+        <h3 style="margin-top:0">本站双打</h3>
+        <p class="muted" id="doubles-hint" style="margin:0">加载双打席位…</p>
+        <div id="doubles-body"></div>
+      </div>
       <div class="panel">
         <div class="row" style="justify-content:space-between;margin-bottom:8px">
           <h3 style="margin:0">参赛名单</h3>
@@ -546,6 +692,13 @@ async function renderTournament(params) {
         toast(err.message || '操作失败');
       }
     });
+
+    if (getToken()) {
+      renderDoublesPanel(id, () => renderTournament(params));
+    } else {
+      const hint = document.getElementById('doubles-hint');
+      if (hint) hint.textContent = '登录后可查看本站双打席位与组队。';
+    }
 
     if (entry && entry.id && entry.status === 'eliminated') {
       fillTournamentRevivePanel(entry.id, () => renderTournament(params));
@@ -624,28 +777,67 @@ async function renderBoard(params) {
 async function renderRank(params) {
   if (!requireAuth('/rank')) return;
   const tour = (params.tour || 'ATP').toUpperCase();
+  const disc = (params.disc || 'singles').toLowerCase();
   const mode = (params.mode || 'world').toLowerCase();
   app.innerHTML = shell(`<div class="panel"><p class="muted">加载排名…</p></div>`, '/rank');
   try {
-    const res = await Api.getSeasonRank(tour, mode);
-    const data = res.data || {};
-    const rows = data.rows || data.ranking || data.users || [];
+    let rows = [];
+    let lead = '';
+    const dmode = (params.dmode || 'individual').toLowerCase();
+    if (disc === 'doubles') {
+      if (dmode === 'team') {
+        const res = await Api.getDoublesTeamRank(tour);
+        const data = res.data || {};
+        rows = (data.board || []).map((r, i) => ({
+          rank: i + 1,
+          nickname: `${r.nicknameA} / ${r.nicknameB}`,
+          points: r.total,
+        }));
+        lead = `${tour} · 双打组合榜（最好 ${tour === 'ATP' ? 19 : 12} 站）`;
+      } else {
+        const res = await Api.getDoublesIndividualRank(tour);
+        const data = res.data || {};
+        rows = (data.board || []).map((r, i) => ({
+          rank: i + 1,
+          userId: r.userId,
+          nickname: r.nickname,
+          points: r.total,
+        }));
+        lead = `${tour} · 双打个人榜（最好 ${tour === 'ATP' ? 18 : 12} 站）`;
+      }
+    } else {
+      const res = await Api.getSeasonRank(tour, mode);
+      const data = res.data || {};
+      rows = data.rows || data.ranking || data.users || [];
+      lead = `${tour} · ${mode === 'champion' ? '冠军积分' : '世界积分'}`;
+    }
     app.innerHTML = shell(
       `
       <div class="page-head">
         <div>
           <h1>赛季排名</h1>
-          <p class="lead">${tour} · ${mode === 'champion' ? '冠军积分' : '世界积分'}</p>
+          <p class="lead">${esc(lead)}</p>
         </div>
         <div class="row">
+          <div class="seg" id="disc-seg">
+            <button type="button" data-disc="singles" class="${disc === 'singles' ? 'active' : ''}">单打</button>
+            <button type="button" data-disc="doubles" class="${disc === 'doubles' ? 'active' : ''}">双打</button>
+          </div>
           <div class="seg" id="tour-seg">
             <button type="button" data-tour="ATP" class="${tour === 'ATP' ? 'active' : ''}">ATP</button>
             <button type="button" data-tour="WTA" class="${tour === 'WTA' ? 'active' : ''}">WTA</button>
           </div>
-          <div class="seg" id="mode-seg">
+          ${
+            disc === 'singles'
+              ? `<div class="seg" id="mode-seg">
             <button type="button" data-mode="world" class="${mode === 'world' ? 'active' : ''}">世界</button>
             <button type="button" data-mode="champion" class="${mode === 'champion' ? 'active' : ''}">冠军</button>
-          </div>
+          </div>`
+              : `<div class="seg" id="dmode-seg">
+            <button type="button" data-dmode="individual" class="${dmode === 'individual' ? 'active' : ''}">个人</button>
+            <button type="button" data-dmode="team" class="${dmode === 'team' ? 'active' : ''}">组合</button>
+          </div>`
+          }
         </div>
       </div>
       <div class="panel">
@@ -658,7 +850,11 @@ async function renderRank(params) {
                   (r, i) => `
               <tr>
                 <td>${esc(r.rank || i + 1)}</td>
-                <td><a href="#/rank-detail?userId=${encodeURIComponent(r.userId || r.id)}&tour=${tour}&mode=${mode}">${esc(r.nickname || r.name)}</a></td>
+                <td>${
+                  disc === 'doubles'
+                    ? esc(r.nickname || r.name)
+                    : `<a href="#/rank-detail?userId=${encodeURIComponent(r.userId || r.id)}&tour=${tour}&mode=${mode}">${esc(r.nickname || r.name)}</a>`
+                }</td>
                 <td>${esc(r.points ?? r.total ?? '—')}</td>
               </tr>`,
                 )
@@ -669,14 +865,24 @@ async function renderRank(params) {
       </div>`,
       '/rank',
     );
+    document.getElementById('disc-seg')?.querySelectorAll('button').forEach((b) => {
+      b.addEventListener('click', () =>
+        go(`/rank?tour=${tour}&disc=${b.getAttribute('data-disc')}&mode=${mode}&dmode=${dmode}`),
+      );
+    });
     document.getElementById('tour-seg')?.querySelectorAll('button').forEach((b) => {
       b.addEventListener('click', () =>
-        go(`/rank?tour=${b.getAttribute('data-tour')}&mode=${mode}`),
+        go(`/rank?tour=${b.getAttribute('data-tour')}&disc=${disc}&mode=${mode}&dmode=${dmode}`),
       );
     });
     document.getElementById('mode-seg')?.querySelectorAll('button').forEach((b) => {
       b.addEventListener('click', () =>
-        go(`/rank?tour=${tour}&mode=${b.getAttribute('data-mode')}`),
+        go(`/rank?tour=${tour}&disc=${disc}&mode=${b.getAttribute('data-mode')}`),
+      );
+    });
+    document.getElementById('dmode-seg')?.querySelectorAll('button').forEach((b) => {
+      b.addEventListener('click', () =>
+        go(`/rank?tour=${tour}&disc=doubles&dmode=${b.getAttribute('data-dmode')}`),
       );
     });
   } catch (err) {

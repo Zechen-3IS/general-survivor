@@ -147,6 +147,12 @@ def ensure_open_play_entry(
     db.add(entry)
     tournament.entry_count = int(tournament.entry_count or 0) + 1
     db.flush()
+    try:
+        from app.domain.doubles_entry_ops import ensure_doubles_seat_for_singles_entry
+
+        ensure_doubles_seat_for_singles_entry(db, entry, tournament=tournament)
+    except Exception:
+        pass
     return entry
 
 
@@ -500,6 +506,15 @@ def apply_allocation(
         )
 
     db.commit()
+    # 调剂完成后：为本线各站存活单打发放双打席
+    try:
+        from app.domain.doubles_entry_ops import grant_doubles_seats_for_tournament
+
+        for tid in {p.to_tournament_id for p in result.plans}:
+            grant_doubles_seats_for_tournament(db, tid)
+        db.commit()
+    except Exception:
+        db.rollback()
     return _result_payload(result, applied=applied, dry_run=False)
 
 

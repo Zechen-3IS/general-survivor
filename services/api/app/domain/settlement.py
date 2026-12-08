@@ -565,5 +565,11 @@ def settle_finished_matches(db: Session, tournament_id: Optional[str] = None) ->
         prize_rows = recompute_tournament_prizes(db, tid)
         if prize_rows:
             rows.append({"prizeShare": prize_rows, "tournamentId": tid})
+    try:
+        from app.domain.doubles_settlement import settle_finished_doubles
+
+        rows.extend(settle_finished_doubles(db, tournament_id))
+    except Exception:
+        pass
     db.commit()
     return rows
