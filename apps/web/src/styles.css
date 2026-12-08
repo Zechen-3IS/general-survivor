@@ -432,6 +432,129 @@ button {
   margin-top: 16px;
 }
 
+.reg-modal-lead {
+  margin: 0 0 14px;
+  color: var(--muted);
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.reg-option-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.reg-option {
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  gap: 12px;
+  align-items: start;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.reg-option:hover {
+  border-color: #b7d0c3;
+  background: #f4faf6;
+}
+
+.reg-option.is-on {
+  border-color: rgba(13, 122, 82, 0.45);
+  background: var(--brand-soft);
+  box-shadow: inset 0 0 0 1px rgba(13, 122, 82, 0.12);
+}
+
+.reg-option.is-disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.reg-option.is-disabled:hover {
+  border-color: var(--line);
+  background: var(--surface-2);
+}
+
+.reg-option-input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.reg-option-mark {
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  border-radius: 6px;
+  border: 1.5px solid #9bb5a8;
+  background: #fff;
+  position: relative;
+  flex-shrink: 0;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
+}
+
+.reg-option.is-on .reg-option-mark {
+  border-color: var(--brand);
+  background: var(--brand);
+}
+
+.reg-option.is-on .reg-option-mark::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 2px;
+  width: 5px;
+  height: 10px;
+  border: solid #fff;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.reg-option-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.reg-option-title {
+  font-weight: 600;
+  color: var(--ink);
+  font-size: 0.95rem;
+  letter-spacing: -0.01em;
+}
+
+.reg-option-desc {
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.reg-modal-note {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(21, 32, 24, 0.04);
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.modal-card:has(.reg-option-list) {
+  width: min(460px, 100%);
+}
+
 .shop-buy-preview {
   display: flex;
   gap: 14px;

@@ -830,42 +830,46 @@ function openAlert({ title = '提示', message, okLabel = '知道了' } = {}) {
 }
 
 function openRegisterModal(tournamentId, onDone) {
-  openModal({
+  const root = openModal({
     title: '确认报名',
     bodyHtml: `
-      <label style="display:flex;gap:8px;align-items:flex-start;margin:0 0 12px;line-height:1.45;cursor:pointer">
-        <input type="checkbox" id="reg-start-qual" style="margin-top:3px" />
-        <span>从本站资格赛打起（不占资格赛调剂名额，也不参与正赛排序）</span>
-      </label>
-      <p style="margin:0">是否服从调剂？</p>
+      <p class="reg-modal-lead">请选择本站报名方式，确认后提交。</p>
+      <div class="reg-option-list" role="group" aria-label="报名选项">
+        <label class="reg-option" data-reg-option="qual">
+          <input type="checkbox" id="reg-start-qual" class="reg-option-input" />
+          <span class="reg-option-mark" aria-hidden="true"></span>
+          <span class="reg-option-copy">
+            <span class="reg-option-title">从本站资格赛打起</span>
+            <span class="reg-option-desc">直接进入资格赛，不参与正赛排序，也不占资格赛调剂名额。</span>
+          </span>
+        </label>
+        <label class="reg-option is-on" data-reg-option="reassign" id="reg-reassign-option">
+          <input type="checkbox" id="reg-accept" class="reg-option-input" checked />
+          <span class="reg-option-mark" aria-hidden="true"></span>
+          <span class="reg-option-copy">
+            <span class="reg-option-title">服从调剂</span>
+            <span class="reg-option-desc">正赛名额不足时，可先调至其他站正赛；仍满则优先本站资格赛，再调其他站资格赛。</span>
+          </span>
+        </label>
+      </div>
+      <p class="reg-modal-note" id="reg-modal-note">未勾选服从调剂时，超出正赛名额将留在本站资格赛。</p>
     `,
     actions: [
       {
-        id: 'no',
-        label: '否',
+        id: 'cancel',
+        label: '取消',
         ghost: true,
-        onClick: async (btn) => {
-          btn.disabled = true;
-          const startQual = !!document.getElementById('reg-start-qual')?.checked;
-          try {
-            const r = await Api.registerTournament(tournamentId, false, startQual);
-            toast((r.data && r.data.message) || '报名成功');
-            closeModal();
-            onDone?.();
-          } catch (err) {
-            toast(err.message || '报名失败');
-            btn.disabled = false;
-          }
-        },
+        onClick: () => closeModal(),
       },
       {
-        id: 'yes',
-        label: '是',
+        id: 'confirm',
+        label: '确认报名',
         onClick: async (btn) => {
           btn.disabled = true;
           const startQual = !!document.getElementById('reg-start-qual')?.checked;
+          const accept = !!document.getElementById('reg-accept')?.checked;
           try {
-            const r = await Api.registerTournament(tournamentId, true, startQual);
+            const r = await Api.registerTournament(tournamentId, accept, startQual);
             toast((r.data && r.data.message) || '报名成功');
             closeModal();
             onDone?.();
@@ -877,6 +881,43 @@ function openRegisterModal(tournamentId, onDone) {
       },
     ],
   });
+
+  let acceptBeforeQual = true;
+  const syncRegOptions = () => {
+    const startQual = !!document.getElementById('reg-start-qual')?.checked;
+    const acceptInput = document.getElementById('reg-accept');
+    const note = document.getElementById('reg-modal-note');
+    if (acceptInput) {
+      if (startQual) {
+        if (!acceptInput.disabled) acceptBeforeQual = !!acceptInput.checked;
+        acceptInput.checked = false;
+        acceptInput.disabled = true;
+      } else {
+        acceptInput.disabled = false;
+        acceptInput.checked = acceptBeforeQual;
+      }
+    }
+    if (note) {
+      note.textContent = startQual
+        ? '已选择从资格赛打起：将直接进入本站资格赛，调剂选项暂不适用。'
+        : acceptInput?.checked
+          ? '已勾选服从调剂：超出正赛名额时可调往其他站。'
+          : '未勾选服从调剂时，超出正赛名额将留在本站资格赛。';
+    }
+    root.querySelectorAll('.reg-option').forEach((el) => {
+      const input = el.querySelector('.reg-option-input');
+      el.classList.toggle('is-on', !!input?.checked);
+      el.classList.toggle('is-disabled', !!input?.disabled);
+    });
+  };
+
+  document.getElementById('reg-start-qual')?.addEventListener('change', syncRegOptions);
+  document.getElementById('reg-accept')?.addEventListener('change', () => {
+    const acceptInput = document.getElementById('reg-accept');
+    if (acceptInput && !acceptInput.disabled) acceptBeforeQual = !!acceptInput.checked;
+    syncRegOptions();
+  });
+  syncRegOptions();
 }
 
 function openShopBuyModal(sku, wallet, { requireLogin = false } = {}) {
