@@ -115,8 +115,11 @@ export const Api = {
       request(`/tournaments/${encodeURIComponent(id)}/board${q}`),
     );
   },
-  getMatchDay(entryId) {
-    const q = entryId ? `?entryId=${encodeURIComponent(entryId)}` : '';
+  getMatchDay(entryId, tournamentId) {
+    const qs = [];
+    if (entryId) qs.push(`entryId=${encodeURIComponent(entryId)}`);
+    if (tournamentId) qs.push(`tournamentId=${encodeURIComponent(tournamentId)}`);
+    const q = qs.length ? `?${qs.join('&')}` : '';
     return withAuth(() => request(`/entries/me/active/matchday${q}`));
   },
   getTournamentLive(tournamentId) {

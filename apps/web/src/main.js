@@ -54,15 +54,16 @@ function entryStatusZh(status) {
   return '';
 }
 
-/** 玩家可见的报名摘要，例如「已报名 · 待分签」 */
-function entrySummaryZh(entry) {
+/** 玩家可见的参赛/报名摘要 */
+function entrySummaryZh(entry, { openPlay = false } = {}) {
   if (!entry) return '';
   const draw = drawLabelZh(entry.draw);
   const st = String(entry.status || '').toLowerCase();
+  const joined = openPlay ? '已参赛' : '已报名';
   if (st === 'eliminated') return draw ? `已出局 · ${draw}` : '已出局';
   if (st === 'withdrawn' || st === 'withdraw') return '已退赛';
-  if (draw) return `已报名 · ${draw}`;
-  return '已报名';
+  if (draw) return `${joined} · ${draw}`;
+  return joined;
 }
 
 function requireAuth(path) {
@@ -442,14 +443,26 @@ async function renderTournament(params) {
       : boardData.boardPublishReason || '报名截止并完成调剂后公布正赛与资格赛名单';
     const mainCount = boardData.mainCount;
     const qualCount = boardData.qualCount;
+    const openPlay = !!(
+      t.noFormalRegistration ||
+      t.openPlay ||
+      t.canEnterByPick ||
+      /不开放报名|全民可参赛|首日选人/.test(String(t.registerBlockedReason || t.openPlayHint || ''))
+    );
+    const headCount = t.entryCount ?? entryTotal;
+    const headCountLabel = openPlay
+      ? `参赛 ${esc(headCount ?? 0)} 人`
+      : `报名 ${esc(headCount ?? 0)} / ${esc(t.capacity ?? '—')}`;
     const boardMeta = boardPublished
-      ? [
-          typeof mainCount === 'number' ? `正赛 ${mainCount}` : '',
-          typeof qualCount === 'number' ? `资格赛 ${qualCount}` : '',
-          `${entryTotal} 人`,
-        ]
-          .filter(Boolean)
-          .join(' · ')
+      ? openPlay
+        ? `${entryTotal} 人参赛`
+        : [
+            typeof mainCount === 'number' ? `正赛 ${mainCount}` : '',
+            typeof qualCount === 'number' ? `资格赛 ${qualCount}` : '',
+            `${entryTotal} 人`,
+          ]
+            .filter(Boolean)
+            .join(' · ')
       : '名单未公布';
     app.innerHTML = shell(
       `
@@ -461,7 +474,7 @@ async function renderTournament(params) {
         </div>
         <div class="row">
           <span class="pill">${esc(t.statusLabel || t.status || tourMeta.status || '')}</span>
-          <span class="muted">报名 ${esc(t.entryCount ?? entryTotal)} / ${esc(t.capacity ?? '—')}</span>
+          <span class="muted">${headCountLabel}</span>
         </div>
       </div>
       <div class="panel">
@@ -472,16 +485,19 @@ async function renderTournament(params) {
         }
         ${
           entry
-            ? `<p>${esc(entrySummaryZh(entry))}</p>
+            ? `<p>${esc(entrySummaryZh(entry, { openPlay }))}</p>
                <div class="row" style="margin-top:12px">
                  <a class="btn ghost" href="#/my-picks?tournamentId=${encodeURIComponent(id)}&entryId=${encodeURIComponent(entry.id || '')}">我的选人记录</a>
                  <button class="btn danger" id="withdraw">退赛</button>
                </div>`
             : canRegister
               ? `<button class="btn" id="register">报名</button>`
-              : tourRes.ok
-                ? `<p class="muted">${esc(t.registerBlockedReason || '当前不可报名')}</p>`
-                : ''
+              : openPlay
+                ? `<p>${esc(t.openPlayHint || t.registerBlockedReason || '本站不开放报名，首日选人即参赛')}</p>
+                   <p class="muted" style="margin-top:8px">请在开赛首日进入选人；提交首日主选后即视为正式参赛。</p>`
+                : tourRes.ok
+                  ? `<p class="muted">${esc(t.registerBlockedReason || '当前不可报名')}</p>`
+                  : ''
         }
       </div>
       <div class="panel" id="revive-panel" hidden>
