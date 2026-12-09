@@ -38,18 +38,17 @@ class WebAuthBody(BaseModel):
     password: str = Field(default="", max_length=16)
 
 
+class ChangePasswordBody(BaseModel):
+    currentPassword: str = Field(default="", max_length=16)
+    newPassword: str = Field(default="", max_length=16)
+
+
 def _normalize_nick(raw: str) -> str:
     return (raw or "").strip()
 
 
-def _validate_web_credentials(nickname: str, password: str) -> tuple[str, str]:
-    nick = _normalize_nick(nickname)
+def _validate_password(password: str) -> str:
     code = (password or "").strip()
-    if not nick or not _NICK_RE.match(nick):
-        raise HTTPException(
-            status_code=400,
-            detail="昵称须为 2–32 位字母数字或中文",
-        )
     if (
         len(code) < 8
         or len(code) > 16
@@ -62,7 +61,17 @@ def _validate_web_credentials(nickname: str, password: str) -> tuple[str, str]:
             status_code=400,
             detail="密码须为 8–16 位，且同时包含字母和数字",
         )
-    return nick, code
+    return code
+
+
+def _validate_web_credentials(nickname: str, password: str) -> tuple[str, str]:
+    nick = _normalize_nick(nickname)
+    if not nick or not _NICK_RE.match(nick):
+        raise HTTPException(
+            status_code=400,
+            detail="昵称须为 2–32 位字母数字或中文",
+        )
+    return nick, _validate_password(password)
 
 
 def _web_openid(nickname: str) -> str:
@@ -140,6 +149,24 @@ def web_login(body: WebAuthBody, db: Session = Depends(get_db)):
         )
     token = create_access_token(user.id)
     return {"token": token, "user": user_to_dict(user)}
+
+
+@router.post("/change-password")
+def change_password(
+    body: ChangePasswordBody,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """已登录用户修改密码：校验当前密码后写入新密码。"""
+    current = (body.currentPassword or "").strip()
+    new_code = _validate_password(body.newPassword)
+    if not verify_password(current, getattr(user, "password_hash", None)):
+        raise HTTPException(status_code=400, detail="当前密码不对")
+    if current == new_code:
+        raise HTTPException(status_code=400, detail="新密码不能与当前密码相同")
+    user.password_hash = hash_password(new_code)
+    db.commit()
+    return {"ok": True, "message": "密码已修改"}
 
 
 @router.post("/dev-login")

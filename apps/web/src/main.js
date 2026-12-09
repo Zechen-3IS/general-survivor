@@ -1463,6 +1463,7 @@ async function renderMine() {
           <p class="lead">钱包 ${esc(mine.wallet ?? inv.wallet ?? 0)} · 可用 ${esc(available)} 张（单打 ${esc(availSingles)} · 双打 ${esc(availDoubles)}）· <a href="#/shop">去商店</a></p>
         </div>
         <div class="row">
+          <button class="btn ghost sm" id="change-password">修改密码</button>
           <button class="btn ghost sm" id="logout">退出登录</button>
         </div>
       </div>
@@ -1524,6 +1525,9 @@ async function renderMine() {
       </div>`,
       '/mine',
     );
+    document.getElementById('change-password')?.addEventListener('click', () => {
+      openChangePasswordModal();
+    });
     document.getElementById('logout')?.addEventListener('click', () => {
       clearSession();
       go('/login');
@@ -1534,6 +1538,75 @@ async function renderMine() {
       '/mine',
     );
   }
+}
+
+function openChangePasswordModal() {
+  openModal({
+    title: '修改密码',
+    bodyHtml: `
+      <form id="change-password-form" class="stack" style="margin:0">
+        <div class="field">
+          <label>当前密码</label>
+          <input name="currentPassword" type="password" autocomplete="current-password" minlength="8" maxlength="16" required />
+        </div>
+        <div class="field">
+          <label>新密码（8–16 位，字母+数字）</label>
+          <input name="newPassword" type="password" autocomplete="new-password" minlength="8" maxlength="16" pattern="(?=.*[A-Za-z])(?=.*\\d).{8,16}" title="8–16 位，须同时包含字母和数字" required />
+        </div>
+        <div class="field">
+          <label>确认新密码</label>
+          <input name="confirmPassword" type="password" autocomplete="new-password" minlength="8" maxlength="16" required />
+        </div>
+        <p class="error" id="change-password-error" hidden></p>
+      </form>`,
+    actions: [
+      {
+        id: 'cancel',
+        label: '取消',
+        ghost: true,
+        onClick: () => closeModal(),
+      },
+      {
+        id: 'submit',
+        label: '确认修改',
+        onClick: async (btn) => {
+          const form = document.getElementById('change-password-form');
+          const errEl = document.getElementById('change-password-error');
+          if (!form) return;
+          const fd = new FormData(form);
+          const currentPassword = String(fd.get('currentPassword') || '');
+          const newPassword = String(fd.get('newPassword') || '');
+          const confirmPassword = String(fd.get('confirmPassword') || '');
+          const showErr = (msg) => {
+            if (!errEl) return;
+            errEl.hidden = !msg;
+            errEl.textContent = msg || '';
+          };
+          if (!currentPassword || !newPassword) {
+            showErr('请填写当前密码与新密码');
+            return;
+          }
+          if (newPassword !== confirmPassword) {
+            showErr('两次输入的新密码不一致');
+            return;
+          }
+          if (newPassword === currentPassword) {
+            showErr('新密码不能与当前密码相同');
+            return;
+          }
+          btn.disabled = true;
+          try {
+            const r = await Auth.changePassword(currentPassword, newPassword);
+            toast((r.data && r.data.message) || '密码已修改');
+            closeModal();
+          } catch (err) {
+            showErr(err.message || '修改失败');
+            btn.disabled = false;
+          }
+        },
+      },
+    ],
+  });
 }
 
 function rulesSectionsHtml(sections) {

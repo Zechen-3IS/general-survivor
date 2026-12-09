@@ -86,6 +86,14 @@ export const Auth = {
   async session() {
     return request('/auth/session').then(ensureOk);
   },
+  async changePassword(currentPassword, newPassword) {
+    return withAuth(() =>
+      request('/auth/change-password', {
+        method: 'POST',
+        body: { currentPassword, newPassword },
+      }),
+    );
+  },
   logout() {
     clearSession();
   },
