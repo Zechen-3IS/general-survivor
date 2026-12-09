@@ -29,7 +29,7 @@ def season_calendar(
     if user:
         for e in db.scalars(
             select(Entry)
-            .where(Entry.user_id == user.id)
+            .where(Entry.user_id == user.id, Entry.status == "alive")
             .order_by(Entry.registered_at_ms.desc())
         ):
             if e.tournament_id not in my_by_tid:
@@ -158,7 +158,7 @@ def calendar_slots(db: Session = Depends(get_db), user: Optional[User] = Depends
     if user:
         for entry in db.scalars(
             select(Entry)
-            .where(Entry.user_id == user.id)
+            .where(Entry.user_id == user.id, Entry.status == "alive")
             .order_by(Entry.registered_at_ms.desc())
         ):
             if entry.tournament_id in week_ids and entry.tournament_id not in my_by_tid:
