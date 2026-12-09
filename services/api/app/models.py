@@ -319,3 +319,5 @@ class ReviveCard(Base):
     # 夺冠发卡时记 entry.id，避免同一站重复发
     origin_ref: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     created_at_ms: Mapped[int] = mapped_column(Integer, default=0)
+    # singles | doubles：购买额度与使用分轨
+    discipline: Mapped[str] = mapped_column(String(16), default="singles")

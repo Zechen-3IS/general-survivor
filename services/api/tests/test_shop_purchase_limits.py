@@ -119,4 +119,39 @@ def test_grant_revive_card_sets_purchase_origin():
     card = grant_revive_card(db, user.id, level=250, max_round="QF", origin="purchase")
     assert card.origin == "purchase"
     assert card.created_at_ms > 0
+    assert (card.discipline or "singles") == "singles"
+    db.close()
+
+
+def test_singles_and_doubles_purchase_quotas_are_separate():
+    db = _db()
+    user = User(openid="u-split", nickname="分轨", wallet=2_000_000)
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+
+    for _ in range(2):
+        purchase_revive_card(db, user, "sku-gs-qf")
+    try:
+        purchase_revive_card(db, user, "sku-gs-qf")
+        assert False, "singles GS should be sold out"
+    except Exception as exc:
+        assert "购买次数" in str(exc.detail)
+
+    # 双打额度独立，仍可买满 2 张
+    d1 = purchase_revive_card(db, user, "sku-d-gs-qf")
+    assert d1["discipline"] == "doubles"
+    assert d1["annualRemaining"] == 1
+    d2 = purchase_revive_card(db, user, "sku-d-gs-qf")
+    assert d2["annualRemaining"] == 0
+
+    catalog = list_shop_catalog(float(user.wallet), db=db, user_id=user.id)
+    assert len(catalog["sections"]) == 2
+    singles_gs = next(i for i in catalog["items"] if i["skuId"] == "sku-gs-qf")
+    doubles_gs = next(i for i in catalog["items"] if i["skuId"] == "sku-d-gs-qf")
+    assert singles_gs["soldOut"] is True
+    assert doubles_gs["soldOut"] is True
+    assert singles_gs["discipline"] == "singles"
+    assert doubles_gs["discipline"] == "doubles"
+    assert "单打" in singles_gs["title"] and "双打" in doubles_gs["title"]
     db.close()

@@ -65,9 +65,13 @@ def grant_revive_card(
     eta: float = REVIVE_ETA,
     origin: str = "other",
     origin_ref: Optional[str] = None,
+    discipline: str = "singles",
     commit: bool = True,
 ) -> ReviveCard:
+    from app.domain.card_display import normalize_discipline
+
     eta = REVIVE_ETA
+    disc = normalize_discipline(discipline)
     now = int(time.time() * 1000)
     card = ReviveCard(
         id=f"rc-{uuid.uuid4().hex[:10]}",
@@ -80,6 +84,7 @@ def grant_revive_card(
         origin=(origin or "other"),
         origin_ref=origin_ref,
         created_at_ms=now,
+        discipline=disc,
     )
     db.add(card)
     if commit:
@@ -127,6 +132,7 @@ def grant_champion_revive_card(db: Session, entry: Entry) -> Optional[ReviveCard
         max_round="QF",
         origin="champion",
         origin_ref=entry.id,
+        discipline="singles",
         commit=False,
     )
 
@@ -138,10 +144,22 @@ def ensure_starter_inventory(db: Session, user: User) -> None:
         db.commit()
 
 
-def list_user_cards(db: Session, user_id: int) -> List[dict]:
+def list_user_cards(
+    db: Session, user_id: int, *, discipline: Optional[str] = None
+) -> List[dict]:
     cards = list(db.scalars(select(ReviveCard).where(ReviveCard.user_id == user_id)))
     rows = []
+    want = None
+    if discipline is not None:
+        from app.domain.card_display import normalize_discipline
+
+        want = normalize_discipline(discipline)
     for c in cards:
+        disc = getattr(c, "discipline", None) or "singles"
+        if want == "doubles" and disc != "doubles":
+            continue
+        if want == "singles" and disc == "doubles":
+            continue
         rows.append(
             enrich_card_dict(
                 {
@@ -152,13 +170,15 @@ def list_user_cards(db: Session, user_id: int) -> List[dict]:
                     "eta": c.eta,
                     "status": c.status,
                     "usedEntryId": c.used_entry_id,
+                    "discipline": disc,
                 }
             )
         )
-    # 可用优先，再按级别
+    # 可用优先，单打在前，再按级别
     rows.sort(
         key=lambda x: (
             0 if x.get("status") == "available" else 1,
+            0 if x.get("discipline") != "doubles" else 1,
             -int(x.get("level") or 0),
         )
     )
@@ -281,11 +301,13 @@ def revive_eligibility(db: Session, entry: Entry, user: User) -> dict:
             )
         )
     )
-    usable = [
-        c
-        for c in cards
-        if c.level >= level and round_allows_card(round_label, c.max_round)
-    ]
+    usable = []
+    for c in cards:
+        disc = (getattr(c, "discipline", None) or "singles").lower()
+        if disc == "doubles":
+            continue
+        if c.level >= level and round_allows_card(round_label, c.max_round):
+            usable.append(c)
     auto = _find_auto_pick(db, entry, day_index)
     return {
         "ok": bool(usable and auto),
@@ -314,6 +336,7 @@ def revive_eligibility(db: Session, entry: Entry, user: User) -> dict:
                     "eta": c.eta,
                     "maxRound": c.max_round,
                     "level": c.level,
+                    "discipline": getattr(c, "discipline", None) or "singles",
                 }
             )
             for c in usable

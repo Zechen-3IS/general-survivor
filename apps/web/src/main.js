@@ -968,10 +968,12 @@ function inventoryCards(payload) {
 function groupCardCounts(cards) {
   const map = new Map();
   (cards || []).forEach((c) => {
-    const key = `${c.level || 0}|${c.maxRound || 'QF'}|${c.title || ''}`;
+    const disc = c.discipline === 'doubles' ? 'doubles' : 'singles';
+    const key = `${disc}|${c.level || 0}|${c.maxRound || 'QF'}|${c.title || ''}`;
     if (!map.has(key)) {
       map.set(key, {
         title: c.title || '复活卡',
+        discipline: disc,
         level: c.level,
         maxRound: c.maxRound || 'QF',
         imageUrl: c.imageUrl,
@@ -986,7 +988,11 @@ function groupCardCounts(cards) {
     if (c.status === 'available' || c.status === 'unused') row.available += 1;
     else if (c.status === 'used') row.used += 1;
   });
-  return Array.from(map.values()).sort((a, b) => Number(b.level || 0) - Number(a.level || 0));
+  return Array.from(map.values()).sort(
+    (a, b) =>
+      (a.discipline === 'doubles') - (b.discipline === 'doubles') ||
+      Number(b.level || 0) - Number(a.level || 0),
+  );
 }
 
 const STATUS_ZH = {
@@ -1276,30 +1282,83 @@ async function fillTournamentRevivePanel(entryId, onDone) {
   }
 }
 
-const GUEST_SHOP_SKUS = [
-  { id: 'sku-qual-q2', level: 250, maxRound: 'Q2', price: 5000, annualLimit: 4 },
-  { id: 'sku-250-qf', level: 250, maxRound: 'QF', price: 10000, annualLimit: 4 },
-  { id: 'sku-500-qf', level: 500, maxRound: 'QF', price: 20000, annualLimit: 4 },
-  { id: 'sku-1000-qf', level: 1000, maxRound: 'QF', price: 50000, annualLimit: 4 },
-  { id: 'sku-gs-qf', level: 2000, maxRound: 'QF', price: 100000, annualLimit: 2 },
-].map((s) =>
-  enrichCard({
-    ...s,
-    skuId: s.id,
-    annualRemaining: s.annualLimit,
-    annualPurchased: 0,
-  }),
-);
+const GUEST_SHOP_SECTIONS = [
+  {
+    discipline: 'singles',
+    title: '单打复活卡',
+    items: [
+      { id: 'sku-qual-q2', level: 250, maxRound: 'Q2', price: 5000, annualLimit: 4, discipline: 'singles' },
+      { id: 'sku-250-qf', level: 250, maxRound: 'QF', price: 10000, annualLimit: 4, discipline: 'singles' },
+      { id: 'sku-500-qf', level: 500, maxRound: 'QF', price: 20000, annualLimit: 4, discipline: 'singles' },
+      { id: 'sku-1000-qf', level: 1000, maxRound: 'QF', price: 50000, annualLimit: 4, discipline: 'singles' },
+      { id: 'sku-gs-qf', level: 2000, maxRound: 'QF', price: 100000, annualLimit: 2, discipline: 'singles' },
+    ],
+  },
+  {
+    discipline: 'doubles',
+    title: '双打复活卡',
+    items: [
+      { id: 'sku-d-250-qf', level: 250, maxRound: 'QF', price: 10000, annualLimit: 4, discipline: 'doubles' },
+      { id: 'sku-d-500-qf', level: 500, maxRound: 'QF', price: 20000, annualLimit: 4, discipline: 'doubles' },
+      { id: 'sku-d-1000-qf', level: 1000, maxRound: 'QF', price: 50000, annualLimit: 4, discipline: 'doubles' },
+      { id: 'sku-d-gs-qf', level: 2000, maxRound: 'QF', price: 100000, annualLimit: 2, discipline: 'doubles' },
+    ],
+  },
+].map((sec) => ({
+  ...sec,
+  items: sec.items.map((s) =>
+    enrichCard({
+      ...s,
+      skuId: s.id,
+      annualRemaining: s.annualLimit,
+      annualPurchased: 0,
+    }),
+  ),
+}));
 
 function shopQuotaText(sku) {
   const limit = Number(sku.annualLimit ?? 0);
   if (!limit) return '';
-  if (sku.annualRemaining == null) return `每年可买 ${limit} 张`;
+  const track = sku.disciplineLabel || (sku.discipline === 'doubles' ? '双打' : '单打');
+  if (sku.annualRemaining == null) return `${track}每年可买 ${limit} 张`;
   const left = Number(sku.annualRemaining);
-  return left > 0 ? `本年还可买 ${left}/${limit}` : `本年已买满 ${limit} 张`;
+  return left > 0
+    ? `${track}本年还可买 ${left}/${limit}`
+    : `${track}本年已买满 ${limit} 张`;
 }
 
-function paintShopGrid(skus, wallet, { guest = false, note = '' } = {}) {
+function paintShopGrid(sections, wallet, { guest = false, note = '' } = {}) {
+  const flat = [];
+  const panels = (sections || [])
+    .map((sec) => {
+      const items = enrichCards(sec.items || []);
+      const start = flat.length;
+      items.forEach((s) => flat.push(s));
+      return `
+      <div class="panel">
+        <h3 style="margin-top:0">${esc(sec.title || (sec.discipline === 'doubles' ? '双打复活卡' : '单打复活卡'))}</h3>
+        <div class="revive-grid" style="margin-top:12px">
+          ${
+            items
+              .map(
+                (s, i) => `
+            <button type="button" class="revive-card" data-shop-idx="${start + i}" ${
+              s.soldOut ? 'disabled style="opacity:.55"' : ''
+            }>
+              <img src="${esc(s.imageUrl)}" alt="${esc(s.title || '')}" loading="eager" decoding="async" />
+              <div class="body">
+                <div class="title">${esc(s.title || s.name || s.label)}</div>
+                <div class="meta">${esc(s.price ?? '—')} 币</div>
+                <div class="meta">${esc(shopQuotaText(s))}</div>
+              </div>
+            </button>`,
+              )
+              .join('') || '<p class="empty">暂无商品</p>'
+          }
+        </div>
+      </div>`;
+    })
+    .join('');
   app.innerHTML = shell(
     `
     <div class="page-head">
@@ -1313,33 +1372,13 @@ function paintShopGrid(skus, wallet, { guest = false, note = '' } = {}) {
         ${note ? `<p class="muted" style="margin:8px 0 0">${esc(note)}</p>` : ''}
       </div>
     </div>
-    <div class="panel">
-      <div class="revive-grid" style="margin-top:0">
-        ${
-          skus
-            .map(
-              (s, i) => `
-          <button type="button" class="revive-card" data-shop-idx="${i}" ${
-            s.soldOut ? 'disabled style="opacity:.55"' : ''
-          }>
-            <img src="${esc(s.imageUrl)}" alt="${esc(s.title || '')}" loading="eager" decoding="async" />
-            <div class="body">
-              <div class="title">${esc(s.title || s.name || s.label)}</div>
-              <div class="meta">${esc(s.price ?? '—')} 币</div>
-              <div class="meta">${esc(shopQuotaText(s))}</div>
-            </div>
-          </button>`,
-            )
-            .join('') || '<p class="empty">暂无商品</p>'
-        }
-      </div>
-    </div>`,
+    ${panels || '<div class="panel"><p class="empty">暂无商品</p></div>'}`,
     '/shop',
   );
   app.querySelectorAll('[data-shop-idx]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const idx = Number(btn.getAttribute('data-shop-idx'));
-      const sku = skus[idx];
+      const sku = flat[idx];
       if (!sku) return;
       openShopBuyModal(sku, wallet, { requireLogin: guest });
     });
@@ -1348,19 +1387,42 @@ function paintShopGrid(skus, wallet, { guest = false, note = '' } = {}) {
 
 async function renderShop() {
   if (!getToken()) {
-    paintShopGrid(GUEST_SHOP_SKUS, 0, { guest: true });
+    paintShopGrid(GUEST_SHOP_SECTIONS, 0, {
+      guest: true,
+      note: '单打与双打购买额度分开计算。每年各大级别限额见商品卡。',
+    });
     return;
   }
   app.innerHTML = shell(`<div class="panel"><p class="muted">加载商店…</p></div>`, '/shop');
   try {
     const shopRes = await Api.getReviveShop();
     const shop = shopRes.data || {};
-    const skus = enrichCards(shop.items || shop.skus || []);
-    paintShopGrid(skus, shop.wallet ?? 0, {
+    let sections = shop.sections;
+    if (!sections || !sections.length) {
+      const skus = enrichCards(shop.items || shop.skus || []);
+      sections = [
+        {
+          discipline: 'singles',
+          title: '单打复活卡',
+          items: skus.filter((s) => s.discipline !== 'doubles'),
+        },
+        {
+          discipline: 'doubles',
+          title: '双打复活卡',
+          items: skus.filter((s) => s.discipline === 'doubles'),
+        },
+      ].filter((s) => s.items.length);
+    } else {
+      sections = sections.map((sec) => ({
+        ...sec,
+        items: enrichCards(sec.items || []),
+      }));
+    }
+    paintShopGrid(sections, shop.wallet ?? 0, {
       guest: false,
       note:
         shop.note ||
-        '每年购买上限：大满贯 2 张；大师赛 / 500 / 250 / 资格赛各 4 张。夺冠发放不计入。',
+        '单打与双打购买额度分开计算。每一自然年、每一分轨：大满贯 2 张；大师赛 / 500 / 250（及单打资格赛）各 4 张。夺冠发放不计入。',
     });
   } catch (err) {
     app.innerHTML = shell(
@@ -1382,6 +1444,14 @@ async function renderMine() {
     const available = Number(
       inv.availableCount ?? cards.filter((c) => c.status === 'available').length,
     );
+    const availSingles = cards.filter(
+      (c) =>
+        (c.status === 'available' || c.status === 'unused') && c.discipline !== 'doubles',
+    ).length;
+    const availDoubles = cards.filter(
+      (c) =>
+        (c.status === 'available' || c.status === 'unused') && c.discipline === 'doubles',
+    ).length;
     const entries = []
       .concat(mine.entries || [])
       .concat(mine.eliminatedEntries || []);
@@ -1390,7 +1460,7 @@ async function renderMine() {
       <div class="page-head">
         <div>
           <h1>${esc(mine.nickname || getUser()?.nickname || '我的')}</h1>
-          <p class="lead">钱包 ${esc(mine.wallet ?? inv.wallet ?? 0)} · 可用复活卡 ${esc(available)} 张 · <a href="#/shop">去商店</a></p>
+          <p class="lead">钱包 ${esc(mine.wallet ?? inv.wallet ?? 0)} · 可用 ${esc(available)} 张（单打 ${esc(availSingles)} · 双打 ${esc(availDoubles)}）· <a href="#/shop">去商店</a></p>
         </div>
         <div class="row">
           <button class="btn ghost sm" id="logout">退出登录</button>

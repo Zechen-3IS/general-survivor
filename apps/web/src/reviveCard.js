@@ -49,15 +49,30 @@ export function imageOf(level, maxRound) {
   return CARD_ART_LOCAL[kind] || CARD_ART_REMOTE?.[kind] || CARD_ART_LOCAL['250'];
 }
 
-export function titleOf(level, maxRound) {
+export function disciplineOf(cardOrDisc) {
+  if (cardOrDisc && typeof cardOrDisc === 'object') {
+    const d = String(cardOrDisc.discipline || 'singles').toLowerCase();
+    return d === 'doubles' ? 'doubles' : 'singles';
+  }
+  return String(cardOrDisc || 'singles').toLowerCase() === 'doubles'
+    ? 'doubles'
+    : 'singles';
+}
+
+export function disciplineLabelOf(cardOrDisc) {
+  return disciplineOf(cardOrDisc) === 'doubles' ? '双打' : '单打';
+}
+
+export function titleOf(level, maxRound, discipline = 'singles') {
   const kind = cardKind(level, maxRound);
-  return {
+  const base = {
     qual: '资格赛复活卡',
     gs: '大满贯复活卡',
     masters: '大师赛复活卡',
     '500': '500赛复活卡',
     '250': '250赛复活卡',
   }[kind];
+  return `${disciplineLabelOf(discipline)}·${base}`;
 }
 
 export function accentOf(level, maxRound) {
@@ -82,12 +97,15 @@ export function enrichCard(card) {
   if (!card) return card;
   const level = card.level;
   const maxRound = card.maxRound || 'QF';
+  const discipline = disciplineOf(card);
   return {
     ...card,
     eta: 0.8,
+    discipline,
+    disciplineLabel: disciplineLabelOf(discipline),
     tier: card.tier || cardKind(level, maxRound),
     imageUrl: resolveCardImage(card),
-    title: card.title || titleOf(level, maxRound),
+    title: card.title || titleOf(level, maxRound, discipline),
     accent: card.accent || accentOf(level, maxRound),
   };
 }

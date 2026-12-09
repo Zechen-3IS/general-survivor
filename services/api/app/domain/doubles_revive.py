@@ -100,8 +100,8 @@ def doubles_revive_eligibility(db: Session, de: DoublesEntry, user: User) -> dic
     from app.domain.revive import tour_level_to_card_level
 
     tour_level = tour_level_to_card_level(tour.level if tour else "")
-    cards = list_user_cards(db, user.id)
-    # 卡面级别为可用上限：赛事级别数字 ≤ 卡级别
+    cards = list_user_cards(db, user.id, discipline="doubles")
+    # 卡面级别为可用上限：赛事级别数字 ≤ 卡级别；仅双打卡
     usable = [
         c
         for c in cards

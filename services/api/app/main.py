@@ -163,6 +163,7 @@ def _ensure_sqlite_columns() -> None:
                 "origin": "ALTER TABLE revive_cards ADD COLUMN origin VARCHAR(16) DEFAULT 'other'",
                 "origin_ref": "ALTER TABLE revive_cards ADD COLUMN origin_ref VARCHAR(64)",
                 "created_at_ms": "ALTER TABLE revive_cards ADD COLUMN created_at_ms INTEGER DEFAULT 0",
+                "discipline": "ALTER TABLE revive_cards ADD COLUMN discipline VARCHAR(16) DEFAULT 'singles'",
             }
             for name, ddl in card_alters.items():
                 if name not in card_cols:

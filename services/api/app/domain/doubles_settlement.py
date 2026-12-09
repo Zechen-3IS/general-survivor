@@ -204,6 +204,7 @@ def _grant_doubles_champion_cards(db: Session, de: DoublesEntry) -> None:
             max_round="QF",
             origin="champion",
             origin_ref=f"doubles:{ref}",
+            discipline="doubles",
             commit=False,
         )
 
