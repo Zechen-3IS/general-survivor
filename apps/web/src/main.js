@@ -571,8 +571,8 @@ async function renderTournament(params) {
     const level = t.level || tourMeta.level || '';
     const city = t.city || '';
     const entry = t.activeEntry || t.myEntry || null;
-    const canRegister =
-      tourRes.ok && !entry && (t.status === 'open' || t.canRegister !== false);
+    // 以接口 canRegister 为准（含同周独站/GS/1000 政策关闭）；勿用 status===open 绕过
+    const canRegister = tourRes.ok && !entry && t.canRegister === true;
     const boardPublished = boardData.boardPublished !== false;
     const rawBoard = boardPublished ? boardData.board || boardData.rows || [] : [];
     const rows = rawBoard.map(formatBoardRow);
