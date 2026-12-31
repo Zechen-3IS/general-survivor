@@ -25,6 +25,36 @@ function go(path) {
   location.hash = path;
 }
 
+function matchPickClosed(m) {
+  if (!m) return false;
+  if (m.pickClosed) return true;
+  if (m.status === 'in_progress' || m.status === 'finished') return true;
+  if (String(m.scoreText || '').trim()) return true;
+  if (m.winnerPlayerId || m.winnerTeamId) return true;
+  return false;
+}
+
+let pickRefreshTimer = null;
+function stopPickRefresh() {
+  if (pickRefreshTimer) {
+    clearTimeout(pickRefreshTimer);
+    pickRefreshTimer = null;
+  }
+}
+function startPickRefresh(path, params) {
+  stopPickRefresh();
+  pickRefreshTimer = setTimeout(() => {
+    const cur = route();
+    if (cur.path !== path) return;
+    const next = { ...params, _poll: true };
+    if (path === '/pick') renderPick(next);
+    else if (path === '/doubles-pick') renderDoublesPick(next);
+  }, 20000);
+}
+
+let singlesPickDraft = null;
+let doublesPickDraft = null;
+
 function toast(msg) {
   let el = document.getElementById('toast');
   if (!el) {
@@ -706,7 +736,10 @@ async function renderPick(params) {
     go('/');
     return;
   }
-  app.innerHTML = shell(`<div class="panel"><p class="muted">加载今日选人…</p></div>`, '/');
+  if (!params._poll) {
+    singlesPickDraft = null;
+    app.innerHTML = shell(`<div class="panel"><p class="muted">加载今日选人…</p></div>`, '/');
+  }
   try {
     const res = await Api.getMatchDay(entryId || undefined, tournamentId || undefined);
     if (!res.ok) throw new Error(res.message || '加载失败');
@@ -734,6 +767,27 @@ async function renderPick(params) {
     let useAltOnOpponentChange = !!(
       cur.useAltOnOpponentChange ?? cur.use_alt_on_opponent_change
     );
+    const draftKey = `${entry.id || entryId}|${entry.tournamentId || tournamentId}`;
+    if (!locked && params._poll && singlesPickDraft && singlesPickDraft.key === draftKey) {
+      selectMode = singlesPickDraft.selectMode || selectMode;
+      mainMatchId = singlesPickDraft.mainMatchId || '';
+      mainPlayerId = singlesPickDraft.mainPlayerId || '';
+      altMatchId = singlesPickDraft.altMatchId || '';
+      altPlayerId = singlesPickDraft.altPlayerId || '';
+      useAltOnOpponentChange = !!singlesPickDraft.useAltOnOpponentChange;
+    }
+    const closedMain = matches.find((m) => m.id === mainMatchId);
+    const closedAlt = matches.find((m) => m.id === altMatchId);
+    if (!locked && closedMain && matchPickClosed(closedMain)) {
+      mainMatchId = '';
+      mainPlayerId = '';
+      if (params._poll) toast('主选比赛比分板已更新，请改选其他场次');
+    }
+    if (!locked && closedAlt && matchPickClosed(closedAlt)) {
+      altMatchId = '';
+      altPlayerId = '';
+      useAltOnOpponentChange = false;
+    }
 
     const findName = (mid, pid) => {
       const m = matches.find((x) => x.id === mid);
@@ -742,6 +796,15 @@ async function renderPick(params) {
     };
 
     const paint = () => {
+      singlesPickDraft = {
+        key: draftKey,
+        selectMode,
+        mainMatchId,
+        mainPlayerId,
+        altMatchId,
+        altPlayerId,
+        useAltOnOpponentChange,
+      };
       const mainLabel = mainPlayerId
         ? findName(mainMatchId, mainPlayerId)
         : '未选 · 点球员设主选';
@@ -759,7 +822,7 @@ async function renderPick(params) {
                 ${sides
                   .map((p) => {
                     const tid = p.id || '';
-                    const disabled = !canPick || consumed.has(tid) || locked || m.status === 'in_progress';
+                    const disabled = !canPick || consumed.has(tid) || locked || matchPickClosed(m);
                     const isMain = mainPlayerId === tid && mainMatchId === m.id;
                     const isAlt = altPlayerId === tid && altMatchId === m.id;
                     const cls = [
@@ -798,6 +861,7 @@ async function renderPick(params) {
         <div class="panel">
           ${byeHint}
           ${!canPick && pickBlocked ? `<p class="muted">${esc(pickBlocked)}</p>` : ''}
+          <p class="muted">比分板更新后该场不可再选。系统定时抓取比分。</p>
           <div class="pick-bar">
             <div class="summary-row"><span class="muted">主选</span> <strong>${esc(mainLabel)}</strong></div>
             <div class="summary-row"><span class="muted">备选</span> <span>${esc(altLabel)}</span></div>
@@ -855,6 +919,11 @@ async function renderPick(params) {
           const mid = btn.getAttribute('data-match');
           const pid = btn.getAttribute('data-player');
           if (!mid || !pid || consumed.has(pid)) return;
+          const picked = matches.find((x) => x.id === mid);
+          if (matchPickClosed(picked)) {
+            toast('该场比赛比分板已更新，不可再选');
+            return;
+          }
           if (selectMode === 'alt') {
             if (mid === mainMatchId) {
               toast('备选须与主选不同场');
@@ -920,6 +989,10 @@ async function renderPick(params) {
     };
 
     paint();
+    startPickRefresh('/pick', {
+      entryId: entry.id || entryId,
+      tournamentId: entry.tournamentId || tournamentId,
+    });
   } catch (err) {
     app.innerHTML = shell(
       `<div class="panel"><p class="error">${esc(err.message)}</p>
@@ -1041,7 +1114,10 @@ async function renderDoublesPick(params) {
     go('/');
     return;
   }
-  app.innerHTML = shell(`<div class="panel"><p class="muted">加载双打选人…</p></div>`, '/');
+  if (!params._poll) {
+    doublesPickDraft = null;
+    app.innerHTML = shell(`<div class="panel"><p class="muted">加载双打选人…</p></div>`, '/');
+  }
   try {
     const [tourRes, boardRes] = await Promise.all([
       Api.getTournament(tournamentId).catch((err) => ({ ok: false, message: err.message })),
@@ -1069,6 +1145,20 @@ async function renderDoublesPick(params) {
       ? { matchId: d.currentPick.altMatchId, teamId: d.currentPick.altTeamId }
       : null;
     let useAltOpp = !!(d.currentPick && d.currentPick.useAltOnOpponentChange);
+    if (!locked && params._poll && doublesPickDraft && doublesPickDraft.key === tournamentId) {
+      dMode = doublesPickDraft.dMode || dMode;
+      selected = doublesPickDraft.selected;
+      altSelected = doublesPickDraft.altSelected;
+      useAltOpp = !!doublesPickDraft.useAltOpp;
+    }
+    if (!locked && selected && matchPickClosed(matches.find((m) => m.id === selected.matchId))) {
+      selected = null;
+      if (params._poll) toast('主选比赛比分板已更新，请改选其他场次');
+    }
+    if (!locked && altSelected && matchPickClosed(matches.find((m) => m.id === altSelected.matchId))) {
+      altSelected = null;
+      useAltOpp = false;
+    }
 
     const findTeam = (mid, tid) => {
       const m = matches.find((x) => x.id === mid);
@@ -1077,13 +1167,26 @@ async function renderDoublesPick(params) {
     };
 
     const paint = () => {
+      const partnerNow = document.getElementById('d-partner')?.value;
+      doublesPickDraft = {
+        key: tournamentId,
+        dMode,
+        selected,
+        altSelected,
+        useAltOpp,
+        partner: partnerNow != null && partnerNow !== '' ? partnerNow : doublesPickDraft?.partner,
+      };
       const mainLabel = selected ? findTeam(selected.matchId, selected.teamId) : '未选 · 点组合设主选';
       const altLabel = altSelected ? findTeam(altSelected.matchId, altSelected.teamId) : '未选（可选）';
+      const partnerChoice =
+        params._poll && doublesPickDraft && doublesPickDraft.key === tournamentId && doublesPickDraft.partner != null
+          ? Number(doublesPickDraft.partner)
+          : savedPartner;
       const partnerOpts = [
-        `<option value="${randomId}"${savedPartner === randomId ? ' selected' : ''}>随机匹配</option>`,
+        `<option value="${randomId}"${partnerChoice === randomId ? ' selected' : ''}>随机匹配</option>`,
         ...(d.partners || []).map((p) => {
           const uid = Number(p.userId);
-          return `<option value="${esc(uid)}"${savedPartner === uid ? ' selected' : ''}>${esc(p.nickname)}</option>`;
+          return `<option value="${esc(uid)}"${partnerChoice === uid ? ' selected' : ''}>${esc(p.nickname)}</option>`;
         }),
       ];
       const matchHtml =
@@ -1097,7 +1200,7 @@ async function renderDoublesPick(params) {
                 ${sides
                   .map((side) => {
                     const tid = side.teamId || '';
-                    const disabled = !canPick || consumed.has(tid) || locked || m.status === 'in_progress';
+                    const disabled = !canPick || consumed.has(tid) || locked || matchPickClosed(m);
                     const isMain = selected && selected.matchId === m.id && selected.teamId === tid;
                     const isAlt = altSelected && altSelected.matchId === m.id && altSelected.teamId === tid;
                     const cls = [
@@ -1136,6 +1239,7 @@ async function renderDoublesPick(params) {
         <div class="panel">
           ${d.hasDay1Bye ? `<p class="muted">你获双打首日轮空，可不选人；提交则按选人结算。</p>` : ''}
           ${eliminated ? `<p class="muted">已出局，无法继续选人。</p>` : ''}
+          <p class="muted">比分板更新后该场不可再选。系统定时抓取比分。</p>
           ${
             d.needPartner
               ? `${d.status === 'failed_pair' ? `<p>上次互选未成功。可改选指定队友或「随机匹配」后重新提交。</p>` : ''}
@@ -1204,6 +1308,10 @@ async function renderDoublesPick(params) {
             teamId: btn.getAttribute('data-team'),
           };
           if (!next.matchId || !next.teamId || consumed.has(next.teamId)) return;
+          if (matchPickClosed(matches.find((m) => m.id === next.matchId))) {
+            toast('该场比赛比分板已更新，不可再选');
+            return;
+          }
           if (dMode === 'alt') {
             if (selected && next.matchId === selected.matchId) {
               toast('备选须与主选不同场');
@@ -1257,6 +1365,7 @@ async function renderDoublesPick(params) {
     };
 
     paint();
+    startPickRefresh('/doubles-pick', { tournamentId });
   } catch (err) {
     const noSeat = /席位/.test(err.message || '');
     app.innerHTML = shell(
@@ -2571,6 +2680,7 @@ async function render() {
 }
 
 window.addEventListener('hashchange', () => {
+  stopPickRefresh();
   render().catch((err) => {
     console.error(err);
     toast(err.message || '页面错误');
