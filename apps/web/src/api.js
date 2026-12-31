@@ -10,6 +10,14 @@ function apiBase() {
   return '';
 }
 
+export function assetUrl(path) {
+  const raw = String(path || '').trim();
+  if (!raw) return '';
+  if (/^https?:\/\//i.test(raw) || raw.startsWith('data:')) return raw;
+  const base = apiBase();
+  return raw.startsWith('/') ? `${base}${raw}` : `${base}/${raw}`;
+}
+
 function detailMessage(data, status) {
   if (!data) return `HTTP ${status}`;
   if (typeof data.detail === 'string') return data.detail;

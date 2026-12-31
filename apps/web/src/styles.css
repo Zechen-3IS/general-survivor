@@ -918,52 +918,231 @@ button {
   border-color: var(--warn);
 }
 
-.draw-half {
-  margin-top: 8px;
+.draw-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.draw-panel-head h3 {
+  margin: 0;
+}
+
+.draw-panel-head p {
+  margin: 4px 0 0;
+  font-size: 0.85rem;
+}
+
+.draw-round-pill {
+  flex: none;
+  border: 1px solid var(--line);
+  background: var(--brand-soft);
+  color: var(--brand);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+
+.draw-board {
+  display: grid;
+  gap: 18px;
+}
+
+.draw-board-2 {
+  grid-template-columns: 1fr 1fr;
 }
 
 .draw-half h4 {
-  margin: 0 0 8px;
-  font-size: 0.95rem;
+  margin: 0 0 10px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  text-transform: none;
 }
 
-.draw-quarter {
-  margin-bottom: 12px;
+.draw-ties {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
-.draw-quarter-title,
-.draw-next {
-  margin: 6px 0;
-  font-size: 0.85rem;
+.draw-tie-title {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 650;
 }
 
-.draw-match {
-  padding: 10px 0;
+.draw-tie-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 42px;
+  gap: 0;
+  align-items: stretch;
+}
+
+.draw-tie-matches {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.draw-tie-next {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.draw-tie-next::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 22%;
+  bottom: 22%;
+  width: 14px;
+  border: 1.5px solid #b7c9be;
+  border-left: 0;
+  border-radius: 0 8px 8px 0;
+}
+
+.draw-tie-next span {
+  position: relative;
+  z-index: 1;
+  margin-left: 10px;
+  min-width: 28px;
+  text-align: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--brand);
+  background: var(--surface);
+}
+
+.draw-card {
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.draw-card.is-live {
+  border-color: #e0b15a;
+  background: #fffaf1;
+}
+
+.draw-card.is-done {
+  background: #f4faf6;
+}
+
+.draw-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  align-items: center;
+  padding: 6px 10px;
+  color: var(--muted);
+  font-size: 0.72rem;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.draw-card-no {
+  min-width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #e7eee9;
+  color: var(--ink-soft);
+  font-weight: 700;
+}
+
+.draw-status {
+  font-weight: 650;
+}
+
+.draw-card.is-live .draw-status {
+  color: var(--warn);
+}
+
+.draw-card.is-done .draw-status {
+  color: var(--brand);
+}
+
+.draw-card-score {
+  margin-left: auto;
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.draw-card-players {
+  display: flex;
+  flex-direction: column;
+}
+
+.draw-player {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto auto;
+  gap: 8px;
+  align-items: center;
+  padding: 7px 10px;
+}
+
+.draw-player + .draw-player {
   border-top: 1px solid var(--line-soft);
 }
 
-.draw-sides {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  margin-top: 6px;
-}
-
-.draw-side {
-  border: 1px solid var(--line);
-  background: var(--surface);
-  border-radius: 8px;
-  padding: 8px 10px;
-}
-
-.draw-side.is-winner {
-  border-color: var(--brand);
+.draw-player.is-winner {
   background: var(--brand-soft);
 }
 
-.draw-vs {
-  font-size: 0.85rem;
+.draw-player.is-winner .draw-player-name {
+  font-weight: 700;
+}
+
+.draw-avatar {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: #dce8e1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.draw-avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: 1;
+}
+
+.draw-avatar-fallback {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+
+.draw-player-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.92rem;
+}
+
+.draw-player-rank,
+.draw-player-score {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
 }
 
 @media (max-width: 720px) {
@@ -989,5 +1168,13 @@ button {
 
   .panel {
     padding: 16px;
+  }
+
+  .draw-board-2 {
+    grid-template-columns: 1fr;
+  }
+
+  .draw-tie-body {
+    grid-template-columns: minmax(0, 1fr) 36px;
   }
 }

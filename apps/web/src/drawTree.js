@@ -8,7 +8,10 @@ function drawCompId(matchId) {
 }
 
 function nextRoundLabel(round) {
-  const r = String(round || '').trim().toUpperCase();
+  const r = String(round || '')
+    .trim()
+    .replace(/^资格赛\s*/i, '')
+    .toUpperCase();
   const map = {
     Q1: 'Q2',
     Q2: 'Q3',

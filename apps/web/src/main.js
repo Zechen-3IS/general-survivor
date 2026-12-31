@@ -1,4 +1,4 @@
-import { Api, Auth, getUser } from './api.js';
+import { Api, Auth, assetUrl, getUser } from './api.js';
 import { clearSession, getToken } from './auth.js';
 import { groupDrawTree } from './drawTree.js';
 import { enrichCard, enrichCards } from './reviveCard.js';
@@ -378,45 +378,88 @@ function normalizeDrawMatch(m) {
   };
 }
 
-function drawMatchHtml(m) {
+function playerPhotoSrc(p) {
+  return assetUrl(p?.photoUrl || p?.photo || '');
+}
+
+function drawPlayerHtml(p, { winnerId = '', score = '' } = {}) {
+  const name = p?.name || p?.id || '—';
+  const won = !!(winnerId && p?.id === winnerId);
+  const photo = playerPhotoSrc(p);
+  const initial = String(name).trim().slice(0, 1) || '·';
+  return `<div class="draw-player${won ? ' is-winner' : ''}">
+    <span class="draw-avatar" aria-hidden="true">
+      ${
+        photo
+          ? `<img src="${esc(photo)}" alt="" loading="lazy" onerror="this.remove()" />`
+          : ''
+      }
+      <span class="draw-avatar-fallback">${esc(initial)}</span>
+    </span>
+    <span class="draw-player-name">${esc(name)}</span>
+    ${p?.rank ? `<span class="draw-player-rank">${esc(p.rank)}</span>` : ''}
+    ${won && score ? `<span class="draw-player-score">${esc(score)}</span>` : ''}
+  </div>`;
+}
+
+function drawMatchHtml(m, index) {
   const sides = m.players || [];
   const st = MATCH_STATUS_ZH[m.status] || m.statusText || m.status || '';
   const winnerId = m.winnerPlayerId || '';
-  return `<div class="draw-match">
-    <div class="pick-match__meta muted">${esc(st)}${m.court ? ` · ${esc(m.court)}` : ''}${m.scoreText ? ` · ${esc(m.scoreText)}` : ''}</div>
-    <div class="draw-sides">
-      ${sides
-        .map((p) => {
-          const won = winnerId && (p.id === winnerId);
-          return `<span class="draw-side${won ? ' is-winner' : ''}">${esc(playerLabel(p))}</span>`;
-        })
-        .join('<span class="draw-vs muted">vs</span>')}
+  const statusClass =
+    m.status === 'in_progress' ? 'is-live' : m.status === 'finished' ? 'is-done' : '';
+  return `<article class="draw-card ${statusClass}">
+    <header class="draw-card-meta">
+      <span class="draw-card-no">${esc(index)}</span>
+      <span class="draw-status">${esc(st)}</span>
+      ${m.court ? `<span>${esc(m.court)}</span>` : ''}
+      ${m.startAtLocal ? `<span>${esc(m.startAtLocal)}</span>` : ''}
+      ${m.scoreText ? `<span class="draw-card-score">${esc(m.scoreText)}</span>` : ''}
+    </header>
+    <div class="draw-card-players">
+      ${sides.map((p) => drawPlayerHtml(p, { winnerId, score: m.scoreText || '' })).join('')}
     </div>
-  </div>`;
+  </article>`;
 }
 
 function drawBoardHtml(matches, roundLabel) {
   const list = (matches || []).map(normalizeDrawMatch);
   if (!list.length) return '<p class="muted" style="margin:0">签表尚未公布。</p>';
   const tree = groupDrawTree(list, roundLabel || '本轮');
-  return tree
-    .map(
-      (half) => `
+  let seq = 0;
+  return `<div class="draw-board draw-board-${tree.length}">
+    ${tree
+      .map(
+        (half) => `
       <section class="draw-half">
         <h4>${esc(half.title || roundLabel || '签表')}</h4>
+        <div class="draw-ties">
         ${(half.quarters || [])
-          .map(
-            (q) => `
-          <div class="draw-quarter">
-            ${q.title && half.quarters.length > 1 ? `<p class="muted draw-quarter-title">${esc(q.title)}</p>` : ''}
-            ${(q.matches || []).map(drawMatchHtml).join('')}
-            ${q.nextHint ? `<p class="muted draw-next">${esc(q.nextHint)}</p>` : ''}
-          </div>`,
-          )
+          .map((q) => {
+            const cards = (q.matches || [])
+              .map((m) => {
+                seq += 1;
+                return drawMatchHtml(m, seq);
+              })
+              .join('');
+            return `<div class="draw-tie">
+              ${q.title && half.quarters.length > 1 ? `<p class="draw-tie-title">${esc(q.title)}</p>` : ''}
+              <div class="draw-tie-body">
+                <div class="draw-tie-matches">${cards}</div>
+                ${
+                  q.nextHint
+                    ? `<div class="draw-tie-next"><span>${esc(q.nextHint.replace(/^胜者会师/, ''))}</span></div>`
+                    : ''
+                }
+              </div>
+            </div>`;
+          })
           .join('')}
+        </div>
       </section>`,
-    )
-    .join('');
+      )
+      .join('')}
+  </div>`;
 }
 
 function boardListHtml(rows) {
@@ -965,11 +1008,15 @@ async function renderTournament(params) {
     const drawMatches = (liveData.matches && liveData.matches.length
       ? liveData.matches
       : boardData.matches) || [];
+    const drawRoundCode =
+      liveData.currentDay?.roundLabel ||
+      drawMatches[0]?.roundLabel ||
+      drawMatches[0]?.roundHint ||
+      '';
     const drawRound =
       liveData.currentDay?.dayLabel ||
-      liveData.currentDay?.roundLabel ||
+      drawRoundCode ||
       drawMatches[0]?.dayLabel ||
-      drawMatches[0]?.roundHint ||
       '';
     const canPick = !!(entry && entry.status === 'alive' && entry.canPick !== false);
     const entryTotal = boardPublished
@@ -1074,17 +1121,19 @@ async function renderTournament(params) {
         <p class="muted" id="revive-hint" style="margin-top:0">加载复活资格…</p>
         <div class="revive-grid" id="revive-cards"></div>
       </div>
-      <div class="panel">
-        <div class="row" style="justify-content:space-between;margin-bottom:8px">
-          <h3 style="margin:0">签表</h3>
-          <span class="muted">${esc(drawRound)}</span>
+      <div class="panel draw-panel">
+        <div class="draw-panel-head">
+          <div>
+            <h3>签表</h3>
+            <p class="muted">所有人可查看；资格赛选人仅限资格赛选手</p>
+          </div>
+          ${drawRound ? `<span class="draw-round-pill">${esc(drawRound)}</span>` : ''}
         </div>
         ${
           !liveRes.ok && !drawMatches.length
             ? `<p class="error">${esc(liveRes.message || '签表加载失败')}</p>`
-            : drawBoardHtml(drawMatches, drawRound)
+            : drawBoardHtml(drawMatches, drawRoundCode || drawRound)
         }
-        <p class="muted" style="margin:12px 0 0">所有人可查看签表；资格赛选人仅限资格赛选手。</p>
       </div>
       <div class="panel" id="doubles-panel">
         <h3 style="margin-top:0">本站双打</h3>
