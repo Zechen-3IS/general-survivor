@@ -8,6 +8,7 @@ from sqlalchemy import text
 
 from app.core.config import get_settings
 from app.core.db import Base, SessionLocal, engine
+from app import models as _models  # noqa: F401  确保 create_all 建出密保表
 from app.routers import admin, admin_dev, auth, calendar, doubles, entries, me, picks, revive
 from app.seed import (
     cleanup_demo_tournament,
@@ -85,6 +86,7 @@ def _ensure_sqlite_columns() -> None:
             "original_tournament_id": "ALTER TABLE entries ADD COLUMN original_tournament_id VARCHAR(64)",
             "registered_at_ms": "ALTER TABLE entries ADD COLUMN registered_at_ms INTEGER DEFAULT 0",
             "start_from_qual": "ALTER TABLE entries ADD COLUMN start_from_qual BOOLEAN DEFAULT 0",
+            "has_day1_bye": "ALTER TABLE entries ADD COLUMN has_day1_bye BOOLEAN DEFAULT 0",
         }
         for name, ddl in entry_alters.items():
             if name not in entry_cols and name != "accept_reassign":
@@ -154,6 +156,23 @@ def _ensure_sqlite_columns() -> None:
                     "BOOLEAN DEFAULT 0"
                 )
             )
+        slot_cols = [
+            r[1] for r in conn.execute(text("PRAGMA table_info(calendar_slots)")).fetchall()
+        ]
+        if slot_cols and "wta_registration_closed" not in slot_cols:
+            conn.execute(
+                text(
+                    "ALTER TABLE calendar_slots ADD COLUMN wta_registration_closed "
+                    "BOOLEAN DEFAULT 0"
+                )
+            )
+        if slot_cols and "wta_registration_close_at_ms" not in slot_cols:
+            conn.execute(
+                text(
+                    "ALTER TABLE calendar_slots ADD COLUMN wta_registration_close_at_ms "
+                    "INTEGER DEFAULT 0"
+                )
+            )
 
         card_cols = [
             r[1] for r in conn.execute(text("PRAGMA table_info(revive_cards)")).fetchall()
@@ -168,6 +187,40 @@ def _ensure_sqlite_columns() -> None:
             for name, ddl in card_alters.items():
                 if name not in card_cols:
                     conn.execute(text(ddl))
+
+        de_cols = [
+            r[1]
+            for r in conn.execute(text("PRAGMA table_info(doubles_entries)")).fetchall()
+        ]
+        if de_cols and "has_day1_bye" not in de_cols:
+            conn.execute(
+                text(
+                    "ALTER TABLE doubles_entries ADD COLUMN has_day1_bye BOOLEAN DEFAULT 0"
+                )
+            )
+
+        pick_cols = [
+            r[1] for r in conn.execute(text("PRAGMA table_info(daily_picks)")).fetchall()
+        ]
+        if pick_cols and "main_opponent_id" not in pick_cols:
+            conn.execute(
+                text(
+                    "ALTER TABLE daily_picks ADD COLUMN main_opponent_id VARCHAR(64)"
+                )
+            )
+
+        dpick_cols = [
+            r[1]
+            for r in conn.execute(
+                text("PRAGMA table_info(doubles_daily_picks)")
+            ).fetchall()
+        ]
+        if dpick_cols and "main_opponent_team_id" not in dpick_cols:
+            conn.execute(
+                text(
+                    "ALTER TABLE doubles_daily_picks ADD COLUMN main_opponent_team_id VARCHAR(128)"
+                )
+            )
 
         # 同一用户同一站仅允许一条 alive 报名（防连点重复）
         idx_rows = conn.execute(text("PRAGMA index_list(entries)")).fetchall()

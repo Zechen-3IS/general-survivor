@@ -106,31 +106,142 @@ function shell(content, activeTab) {
 }
 
 /* ---------- Login ---------- */
-function renderLogin(params) {
-  const mode = params.mode === 'register' ? 'register' : 'login';
+const FALLBACK_SECURITY_QUESTIONS = [
+  { id: 'birth_city', text: '你的出生城市是？' },
+  { id: 'mother_name', text: '你母亲的名字是？' },
+  { id: 'father_name', text: '你父亲的名字是？' },
+  { id: 'primary_school', text: '你的小学叫什么？' },
+  { id: 'favorite_player', text: '你最喜欢的网球选手是？' },
+  { id: 'first_pet', text: '你的第一只宠物叫什么？' },
+  { id: 'best_friend', text: '你最好的朋友叫什么？' },
+  { id: 'favorite_food', text: '你最喜欢的食物是？' },
+  { id: 'childhood_nick', text: '你童年的绰号是？' },
+  { id: 'favorite_movie', text: '你最喜欢的一部电影是？' },
+  { id: 'first_sport', text: '你学会的第一项运动是？' },
+  { id: 'childhood_hero', text: '你少年时最崇拜的人是谁？' },
+];
+
+function securityQuestionOptions(catalog, selected, taken) {
+  return (catalog || [])
+    .map((q) => {
+      const disabled = taken.has(q.id) && q.id !== selected ? 'disabled' : '';
+      const sel = q.id === selected ? 'selected' : '';
+      return `<option value="${esc(q.id)}" ${sel} ${disabled}>${esc(q.text)}</option>`;
+    })
+    .join('');
+}
+
+function securitySetupHtml(catalog, prefix, selectedIds = []) {
+  const defaults = selectedIds.length
+    ? selectedIds
+    : ['birth_city', 'favorite_player', 'first_pet'];
+  return `
+    <div class="security-block">
+      <h3>密保问题</h3>
+      <p class="security-hint">请设置 3 个不同的问题和答案。忘记密码时，答对其中 2 题即可重置。</p>
+      ${[0, 1, 2]
+        .map((i) => {
+          const selected = defaults[i] || '';
+          const taken = new Set(defaults.filter(Boolean));
+          return `<div class="security-item">
+            <div class="field">
+              <label>问题 ${i + 1}</label>
+              <select name="${prefix}-q${i}" data-security-q="${i}">
+                ${securityQuestionOptions(catalog, selected, taken)}
+              </select>
+            </div>
+            <div class="field">
+              <label>答案 ${i + 1}</label>
+              <input name="${prefix}-a${i}" maxlength="32" autocomplete="off" required />
+            </div>
+          </div>`;
+        })
+        .join('')}
+    </div>`;
+}
+
+function collectSecurityAnswers(form, prefix) {
+  const fd = new FormData(form);
+  return [0, 1, 2].map((i) => ({
+    questionId: String(fd.get(`${prefix}-q${i}`) || '').trim(),
+    answer: String(fd.get(`${prefix}-a${i}`) || '').trim(),
+  }));
+}
+
+function bindSecuritySelects(root) {
+  const selects = [...(root || document).querySelectorAll('[data-security-q]')];
+  const refresh = () => {
+    const taken = new Set(selects.map((el) => el.value).filter(Boolean));
+    selects.forEach((el) => {
+      [...el.options].forEach((opt) => {
+        opt.disabled = taken.has(opt.value) && opt.value !== el.value;
+      });
+    });
+  };
+  selects.forEach((el) => el.addEventListener('change', refresh));
+  refresh();
+}
+
+async function loadSecurityCatalog() {
+  try {
+    const res = await Auth.securityCatalog();
+    const list = res.data?.questions || [];
+    return list.length ? list : FALLBACK_SECURITY_QUESTIONS;
+  } catch {
+    return FALLBACK_SECURITY_QUESTIONS;
+  }
+}
+
+async function renderLogin(params) {
+  const mode = params.mode === 'register' ? 'register' : params.mode === 'recover' ? 'recover' : 'login';
   const next = params.next || '/';
+  const catalog = mode === 'login' ? [] : await loadSecurityCatalog();
+  const recoverQuestions = [];
+  const lead =
+    mode === 'register'
+      ? '创建账号后即可报名参赛。请同时设置 3 个密保问题'
+      : mode === 'recover'
+        ? '填写昵称，答对 3 题中的 2 题即可重置密码'
+        : '使用昵称与密码登录你的账号';
   app.innerHTML = `
   <div class="login-wrap">
-    <div class="panel login-card">
+    <div class="panel login-card${mode === 'login' ? '' : ' is-wide'}">
       <h1>签表<em>幸存者</em></h1>
-      <p class="lead">${mode === 'register' ? '创建账号后即可报名参赛' : '使用昵称与密码登录你的账号'}</p>
+      <p class="lead">${lead}</p>
       <form id="auth-form" class="stack">
         <div class="field">
           <label>昵称</label>
           <input name="nickname" autocomplete="username" maxlength="32" required />
         </div>
-        <div class="field">
+        ${
+          mode === 'recover'
+            ? `<div id="recover-questions"></div>
+        <div class="field" id="recover-pass-wrap" hidden>
+          <label>新密码（8–16 位，字母+数字）</label>
+          <input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="16" pattern="(?=.*[A-Za-z])(?=.*\\d).{8,16}" title="8–16 位，须同时包含字母和数字" />
+        </div>
+        <div class="field" id="recover-pass2-wrap" hidden>
+          <label>确认新密码</label>
+          <input name="confirmPassword" type="password" autocomplete="new-password" minlength="8" maxlength="16" />
+        </div>`
+            : `<div class="field">
           <label>密码（8–16 位，字母+数字）</label>
           <input name="password" type="password" autocomplete="${mode === 'register' ? 'new-password' : 'current-password'}" minlength="8" maxlength="16" pattern="(?=.*[A-Za-z])(?=.*\\d).{8,16}" title="8–16 位，须同时包含字母和数字" required />
         </div>
+        ${mode === 'register' ? securitySetupHtml(catalog, 'reg') : ''}`
+        }
         <p class="error" id="auth-error" hidden></p>
-        <button class="btn" type="submit">${mode === 'register' ? '注册并进入' : '登录'}</button>
+        <button class="btn" type="submit">${
+          mode === 'register' ? '注册并进入' : mode === 'recover' ? '下一步' : '登录'
+        }</button>
       </form>
       <div class="switch-auth">
         ${
           mode === 'register'
             ? '已有账号？ <button type="button" id="to-login">去登录</button>'
-            : '还没有账号？ <button type="button" id="to-register">注册</button>'
+            : mode === 'recover'
+              ? '想起密码了？ <button type="button" id="to-login">去登录</button>'
+              : '还没有账号？ <button type="button" id="to-register">注册</button> · <button type="button" id="to-recover">忘记密码</button>'
         }
       </div>
     </div>
@@ -142,16 +253,70 @@ function renderLogin(params) {
   document.getElementById('to-register')?.addEventListener('click', () =>
     go(`/login?mode=register&next=${encodeURIComponent(next)}`),
   );
+  document.getElementById('to-recover')?.addEventListener('click', () =>
+    go(`/login?mode=recover&next=${encodeURIComponent(next)}`),
+  );
+  if (mode === 'register') bindSecuritySelects(document.getElementById('auth-form'));
+
+  let recoverReady = false;
   document.getElementById('auth-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const fd = new FormData(e.target);
+    const form = e.target;
+    const fd = new FormData(form);
     const nickname = String(fd.get('nickname') || '').trim();
     const password = String(fd.get('password') || '');
     const errEl = document.getElementById('auth-error');
     errEl.hidden = true;
     try {
-      if (mode === 'register') await Auth.register(nickname, password);
-      else await Auth.login(nickname, password);
+      if (mode === 'register') {
+        const securityQuestions = collectSecurityAnswers(form, 'reg');
+        if (securityQuestions.some((q) => !q.questionId || !q.answer)) {
+          throw new Error('请完整填写 3 个密保问题和答案');
+        }
+        if (new Set(securityQuestions.map((q) => q.questionId)).size !== 3) {
+          throw new Error('3 个密保问题不能重复');
+        }
+        await Auth.register(nickname, password, securityQuestions);
+      } else if (mode === 'recover') {
+        if (!recoverReady) {
+          const res = await Auth.recoverQuestions(nickname);
+          recoverQuestions.splice(0, recoverQuestions.length, ...(res.data?.questions || []));
+          const box = document.getElementById('recover-questions');
+          box.innerHTML = `
+            <div class="security-block">
+              <h3>回答密保</h3>
+              <p class="security-hint">至少答对 2 题。不确定的那题可以留空。</p>
+              ${recoverQuestions
+                .map(
+                  (q, i) => `<div class="field">
+                    <label>${esc(q.text)}</label>
+                    <input name="recover-a${i}" maxlength="32" autocomplete="off" />
+                  </div>`,
+                )
+                .join('')}
+            </div>`;
+          document.getElementById('recover-pass-wrap').hidden = false;
+          document.getElementById('recover-pass2-wrap').hidden = false;
+          form.querySelector('[name="password"]').required = true;
+          form.querySelector('[name="confirmPassword"]').required = true;
+          form.querySelector('[name="nickname"]').readOnly = true;
+          form.querySelector('button[type="submit"]').textContent = '重置密码并登录';
+          recoverReady = true;
+          return;
+        }
+        const confirmPassword = String(fd.get('confirmPassword') || '');
+        if (password !== confirmPassword) throw new Error('两次输入的新密码不一致');
+        const answers = recoverQuestions.map((q, i) => ({
+          questionId: q.id,
+          answer: String(fd.get(`recover-a${i}`) || '').trim(),
+        }));
+        if (answers.filter((a) => a.answer).length < 2) {
+          throw new Error('请至少回答 2 个密保问题');
+        }
+        await Auth.recoverReset(nickname, answers, password);
+      } else {
+        await Auth.login(nickname, password);
+      }
       go(next.startsWith('/') ? next : '/');
     } catch (err) {
       errEl.textContent = err.message || '失败';
@@ -1137,9 +1302,23 @@ async function renderTournament(params) {
       : [];
     const rows = rawBoard.map(formatBoardRow);
     const liveData = liveRes.ok ? liveRes.data || {} : {};
-    const drawMatches = (liveData.matches && liveData.matches.length
-      ? liveData.matches
-      : boardData.matches) || [];
+    const isRealDrawMatch = (m) => {
+      const source = String(m?.source || '').toLowerCase();
+      if (source === 'sim') return false;
+      const names = [
+        m?.playerA,
+        m?.playerB,
+        m?.player_a_name,
+        m?.player_b_name,
+        ...(m?.players || []).map((p) => p?.name),
+        m?.teamA?.label,
+        m?.teamB?.label,
+      ];
+      return !names.some((n) => String(n || '').startsWith('模拟'));
+    };
+    const liveMatches = (liveData.matches || []).filter(isRealDrawMatch);
+    const boardMatches = (boardData.matches || []).filter(isRealDrawMatch);
+    const drawMatches = (liveMatches.length ? liveMatches : boardMatches) || [];
     const drawRoundCode =
       liveData.currentDay?.roundLabel ||
       drawMatches[0]?.roundLabel ||
@@ -1150,7 +1329,7 @@ async function renderTournament(params) {
       drawRoundCode ||
       drawMatches[0]?.dayLabel ||
       '';
-    const doublesMatches = liveData.doublesMatches || [];
+    const doublesMatches = (liveData.doublesMatches || []).filter(isRealDrawMatch);
     const doublesRoundCode =
       liveData.doublesDay?.roundLabel ||
       doublesMatches[0]?.roundLabel ||
@@ -2072,9 +2251,14 @@ async function renderMine() {
   if (!requireAuth('/mine')) return;
   app.innerHTML = shell(`<div class="panel"><p class="muted">加载…</p></div>`, '/mine');
   try {
-    const [mineRes, invRes] = await Promise.all([Api.getMine(), Api.getInventory()]);
+    const [mineRes, invRes, secRes] = await Promise.all([
+      Api.getMine(),
+      Api.getInventory(),
+      Auth.mySecurity().catch(() => ({ data: { configured: false, questions: [] } })),
+    ]);
     const mine = mineRes.data || {};
     const inv = invRes.data || {};
+    const security = secRes.data || {};
     const cards = inventoryCards(inv);
     const groups = groupCardCounts(cards);
     const available = Number(
@@ -2100,9 +2284,16 @@ async function renderMine() {
         </div>
         <div class="row">
           <button class="btn ghost sm" id="change-password">修改密码</button>
+          <button class="btn ghost sm" id="change-security">密保问题</button>
           <button class="btn ghost sm" id="logout">退出登录</button>
         </div>
       </div>
+      ${
+        security.configured
+          ? ''
+          : `<div class="panel"><p class="lead" style="margin:0">尚未设置密保。设置后可用密保找回密码，答对 3 题中的 2 题即可重置。</p>
+             <div class="row" style="margin-top:12px"><button class="btn sm" id="setup-security">设置密保</button></div></div>`
+      }
       <div class="panel">
         <h3>报名</h3>
         <div class="card-list">
@@ -2164,6 +2355,9 @@ async function renderMine() {
     document.getElementById('change-password')?.addEventListener('click', () => {
       openChangePasswordModal();
     });
+    const openSec = () => openSecurityModal(security);
+    document.getElementById('change-security')?.addEventListener('click', openSec);
+    document.getElementById('setup-security')?.addEventListener('click', openSec);
     document.getElementById('logout')?.addEventListener('click', () => {
       clearSession();
       go('/login');
@@ -2243,6 +2437,66 @@ function openChangePasswordModal() {
       },
     ],
   });
+}
+
+async function openSecurityModal(security = {}) {
+  const catalog = await loadSecurityCatalog();
+  const selected = (security.questions || []).map((q) => q.id);
+  openModal({
+    title: security.configured ? '修改密保问题' : '设置密保问题',
+    bodyHtml: `
+      <form id="security-form" class="stack" style="margin:0">
+        <div class="field">
+          <label>当前密码</label>
+          <input name="currentPassword" type="password" autocomplete="current-password" minlength="8" maxlength="16" required />
+        </div>
+        ${securitySetupHtml(catalog, 'mine', selected)}
+        <p class="error" id="security-error" hidden></p>
+      </form>`,
+    actions: [
+      { id: 'cancel', label: '取消', ghost: true, onClick: () => closeModal() },
+      {
+        id: 'submit',
+        label: '保存',
+        onClick: async (btn) => {
+          const form = document.getElementById('security-form');
+          const errEl = document.getElementById('security-error');
+          if (!form) return;
+          const fd = new FormData(form);
+          const currentPassword = String(fd.get('currentPassword') || '');
+          const securityQuestions = collectSecurityAnswers(form, 'mine');
+          const showErr = (msg) => {
+            if (!errEl) return;
+            errEl.hidden = !msg;
+            errEl.textContent = msg || '';
+          };
+          if (!currentPassword) {
+            showErr('请填写当前密码');
+            return;
+          }
+          if (securityQuestions.some((q) => !q.questionId || !q.answer)) {
+            showErr('请完整填写 3 个密保问题和答案');
+            return;
+          }
+          if (new Set(securityQuestions.map((q) => q.questionId)).size !== 3) {
+            showErr('3 个密保问题不能重复');
+            return;
+          }
+          btn.disabled = true;
+          try {
+            const r = await Auth.updateSecurity(currentPassword, securityQuestions);
+            toast((r.data && r.data.message) || '密保已保存');
+            closeModal();
+            renderMine();
+          } catch (err) {
+            showErr(err.message || '保存失败');
+            btn.disabled = false;
+          }
+        },
+      },
+    ],
+  });
+  bindSecuritySelects(document.getElementById('security-form'));
 }
 
 function rulesSectionsHtml(sections) {

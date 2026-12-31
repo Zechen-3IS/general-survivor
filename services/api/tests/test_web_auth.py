@@ -9,7 +9,15 @@ def test_web_register_and_login():
         import time
         nick = f"网页测试{int(time.time())%100000}"
         password = "pass1234"
-        r = client.post("/auth/register", json={"nickname": nick, "password": password})
+        questions = [
+            {"questionId": "birth_city", "answer": "上海"},
+            {"questionId": "favorite_player", "answer": "费德勒"},
+            {"questionId": "first_pet", "answer": "豆豆"},
+        ]
+        r = client.post(
+            "/auth/register",
+            json={"nickname": nick, "password": password, "securityQuestions": questions},
+        )
         assert r.status_code == 200, r.text
         body = r.json()
         assert body["token"]
@@ -22,7 +30,10 @@ def test_web_register_and_login():
         assert ok.status_code == 200
         assert ok.json()["token"]
 
-        dup = client.post("/auth/register", json={"nickname": nick, "password": password})
+        dup = client.post(
+            "/auth/register",
+            json={"nickname": nick, "password": password, "securityQuestions": questions},
+        )
         assert dup.status_code == 400
 
 

@@ -1,0 +1,13 @@
+---
+description: Player-facing deploys must update both Aliyun and GitHub Pages
+alwaysApply: true
+---
+
+# 两边一起发布
+
+玩家能看到的改动（网页、登录注册、密保、签表展示等）每次都要同步两处：
+
+1. 阿里云玩家站 `https://121.199.6.27.sslip.io/`（`/var/www/survivor-web`，API 在同机）
+2. GitHub Pages `https://zechen-3is.github.io/general-survivor/`（推送 `apps/web/**` 触发 `Deploy player web (GitHub Pages)`）
+
+不要只更新其中一边。API 有变更时先保证阿里云 API 已上线，再发两边网页。

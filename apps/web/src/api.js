@@ -75,13 +75,41 @@ function ensureOk(res) {
 }
 
 export const Auth = {
-  async register(nickname, password) {
+  async register(nickname, password, securityQuestions) {
     const res = await request('/auth/register', {
       method: 'POST',
-      body: { nickname, password },
+      body: { nickname, password, securityQuestions },
     }).then(ensureOk);
     setSession(res.data.token, res.data.user);
     return res.data;
+  },
+  securityCatalog() {
+    return request('/auth/security-questions').then(ensureOk);
+  },
+  recoverQuestions(nickname) {
+    return request('/auth/recover/questions', {
+      method: 'POST',
+      body: { nickname },
+    }).then(ensureOk);
+  },
+  async recoverReset(nickname, answers, newPassword) {
+    const res = await request('/auth/recover/reset', {
+      method: 'POST',
+      body: { nickname, answers, newPassword },
+    }).then(ensureOk);
+    setSession(res.data.token, res.data.user);
+    return res.data;
+  },
+  mySecurity() {
+    return withAuth(() => request('/auth/me/security'));
+  },
+  updateSecurity(currentPassword, securityQuestions) {
+    return withAuth(() =>
+      request('/auth/me/security', {
+        method: 'PUT',
+        body: { currentPassword, securityQuestions },
+      }),
+    );
   },
   async login(nickname, password) {
     const res = await request('/auth/login', {

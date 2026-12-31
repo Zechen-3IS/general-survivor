@@ -20,6 +20,22 @@ class User(Base):
     password_hash: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
 
 
+class UserSecurityAnswer(Base):
+    """用户密保：固定 3 问，答案只存哈希。"""
+
+    __tablename__ = "user_security_answers"
+    __table_args__ = (
+        UniqueConstraint("user_id", "question_id", name="uq_user_security_question"),
+        UniqueConstraint("user_id", "slot", name="uq_user_security_slot"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    slot: Mapped[int] = mapped_column(Integer)
+    question_id: Mapped[str] = mapped_column(String(32))
+    answer_hash: Mapped[str] = mapped_column(String(255))
+
+
 class CalendarSlot(Base):
     __tablename__ = "calendar_slots"
 
@@ -27,8 +43,12 @@ class CalendarSlot(Base):
     label: Mapped[str] = mapped_column(String(128))
     note: Mapped[str] = mapped_column(String(255), default="")
     register_hint: Mapped[str] = mapped_column(String(255), default="")
-    # 管理员手动截止报名（与自动调剂窗口独立）
+    # 管理员手动截止报名（与自动调剂窗口独立）；整周 ATP+WTA 一起关
     registration_closed: Mapped[bool] = mapped_column(Boolean, default=False)
+    # 仅截止 WTA 报名；ATP 可继续开放
+    wta_registration_closed: Mapped[bool] = mapped_column(Boolean, default=False)
+    # WTA 定时截止（毫秒时间戳，0 表示未设定）
+    wta_registration_close_at_ms: Mapped[int] = mapped_column(Integer, default=0)
 
     tournaments: Mapped[list["Tournament"]] = relationship(back_populates="slot")
 
@@ -98,6 +118,8 @@ class Entry(Base):
     prize_eligible: Mapped[bool] = mapped_column(Boolean, default=True)
     original_tournament_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     registered_at_ms: Mapped[int] = mapped_column(Integer, default=0)
+    # 该签表首日轮空：无需选人，结算时自动幸存
+    has_day1_bye: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class ConsumedPlayer(Base):
@@ -173,6 +195,7 @@ class DoublesEntry(Base):
     revive_out_day: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     prize_eligible: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at_ms: Mapped[int] = mapped_column(Integer, default=0)
+    has_day1_bye: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class DoublesPair(Base):
@@ -205,6 +228,8 @@ class DoublesDailyPick(Base):
     partner_user_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     main_match_id: Mapped[str] = mapped_column(String(64))
     main_team_id: Mapped[str] = mapped_column(String(128))
+    # 提交时快照的对手组合，用于判定换对手
+    main_opponent_team_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     alt_match_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     alt_team_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     use_alt_on_opponent_change: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -254,6 +279,8 @@ class DailyPick(Base):
     day_index: Mapped[int] = mapped_column(Integer)
     main_match_id: Mapped[str] = mapped_column(String(64))
     main_player_id: Mapped[str] = mapped_column(String(64))
+    # 提交时快照的对手，用于判定换对手
+    main_opponent_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     alt_match_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     alt_player_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     use_alt_on_opponent_change: Mapped[bool] = mapped_column(Boolean, default=False)

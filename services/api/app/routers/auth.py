@@ -14,6 +14,15 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
+from app.domain.security_questions import (
+    assert_recover_allowed,
+    question_catalog,
+    recover_questions_for_nickname,
+    replace_user_security,
+    security_status_dict,
+    user_has_security,
+    verify_recover_answers,
+)
 from app.models import Entry, User
 from app.serializers import ensure_demo_user, user_to_dict
 
@@ -38,8 +47,32 @@ class WebAuthBody(BaseModel):
     password: str = Field(default="", max_length=16)
 
 
+class SecurityAnswerBody(BaseModel):
+    questionId: str = Field(default="", max_length=32)
+    answer: str = Field(default="", max_length=64)
+
+
+class RegisterBody(WebAuthBody):
+    securityQuestions: list[SecurityAnswerBody] = Field(default_factory=list)
+
+
 class ChangePasswordBody(BaseModel):
     currentPassword: str = Field(default="", max_length=16)
+    newPassword: str = Field(default="", max_length=16)
+
+
+class UpdateSecurityBody(BaseModel):
+    currentPassword: str = Field(default="", max_length=16)
+    securityQuestions: list[SecurityAnswerBody] = Field(default_factory=list)
+
+
+class RecoverLookupBody(BaseModel):
+    nickname: str = Field(default="", max_length=32)
+
+
+class RecoverResetBody(BaseModel):
+    nickname: str = Field(default="", max_length=32)
+    answers: list[SecurityAnswerBody] = Field(default_factory=list)
     newPassword: str = Field(default="", max_length=16)
 
 
@@ -110,9 +143,15 @@ def auth_session(user: User = Depends(get_current_user)):
     return user_to_dict(user)
 
 
+@router.get("/security-questions")
+def list_security_questions():
+    """密保问题目录。"""
+    return {"questions": question_catalog(), "required": 3, "recoverNeed": 2}
+
+
 @router.post("/register")
-def web_register(body: WebAuthBody, db: Session = Depends(get_db)):
-    """网页注册：昵称 + 密码。"""
+def web_register(body: RegisterBody, db: Session = Depends(get_db)):
+    """网页注册：昵称 + 密码 + 3 个密保问题。"""
     nick, code = _validate_web_credentials(body.nickname, body.password)
     openid = _web_openid(nick)
     exists = db.scalar(
@@ -128,6 +167,8 @@ def web_register(body: WebAuthBody, db: Session = Depends(get_db)):
         wallet=0,
     )
     db.add(user)
+    db.flush()
+    replace_user_security(db, user, body.securityQuestions)
     db.commit()
     db.refresh(user)
     token = create_access_token(user.id)
@@ -167,6 +208,49 @@ def change_password(
     user.password_hash = hash_password(new_code)
     db.commit()
     return {"ok": True, "message": "密码已修改"}
+
+
+@router.get("/me/security")
+def my_security(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return security_status_dict(db, user)
+
+
+@router.put("/me/security")
+def update_my_security(
+    body: UpdateSecurityBody,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """已登录用户设置或修改密保，须校验当前密码。"""
+    current = (body.currentPassword or "").strip()
+    if not verify_password(current, getattr(user, "password_hash", None)):
+        raise HTTPException(status_code=400, detail="当前密码不对")
+    replace_user_security(db, user, body.securityQuestions)
+    db.commit()
+    return {"ok": True, "message": "密保已保存", **security_status_dict(db, user)}
+
+
+@router.post("/recover/questions")
+def recover_questions(body: RecoverLookupBody, db: Session = Depends(get_db)):
+    return recover_questions_for_nickname(db, body.nickname)
+
+
+@router.post("/recover/reset")
+def recover_reset(body: RecoverResetBody, db: Session = Depends(get_db)):
+    nick = (body.nickname or "").strip()
+    assert_recover_allowed(nick)
+    user = db.scalar(select(User).where(User.nickname == nick))
+    if not user or not user_has_security(db, user.id):
+        raise HTTPException(status_code=400, detail="无法找回密码，请确认昵称或先设置密保")
+    verify_recover_answers(db, user, body.answers)
+    new_code = _validate_password(body.newPassword)
+    user.password_hash = hash_password(new_code)
+    db.commit()
+    token = create_access_token(user.id)
+    return {"ok": True, "message": "密码已重置", "token": token, "user": user_to_dict(user)}
 
 
 @router.post("/dev-login")
