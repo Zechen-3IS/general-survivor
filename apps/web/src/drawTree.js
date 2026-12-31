@@ -35,7 +35,7 @@ export function sortByDraw(matches) {
     const ca = drawCompId(a.id);
     const cb = drawCompId(b.id);
     if (ca !== cb) return ca - cb;
-    return String(a.id).localeCompare(String(b.id));
+    return String(a.id).localeCompare(String(b.id), undefined, { numeric: true });
   });
 }
 
@@ -57,6 +57,7 @@ export function groupDrawTree(matches, roundLabel) {
       id: `q-${qIndex}`,
       title,
       nextHint: pair.length > 1 ? `胜者会师${next}` : '',
+      nextLabel: pair.length > 1 ? next : '',
       matches: pair,
     });
   }

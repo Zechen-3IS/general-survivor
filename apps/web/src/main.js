@@ -369,6 +369,16 @@ function formatBoardRow(row) {
 
 function normalizeDrawMatch(m) {
   if (m?.players?.length) return m;
+  if (m?.teamA || m?.teamB) {
+    return {
+      ...m,
+      winnerPlayerId: m.winnerTeamId || m.winnerPlayerId || '',
+      players: [
+        { id: m.teamA?.teamId || 'a', name: m.teamA?.label || '—' },
+        { id: m.teamB?.teamId || 'b', name: m.teamB?.label || '—' },
+      ],
+    };
+  }
   return {
     ...m,
     players: [
@@ -378,17 +388,28 @@ function normalizeDrawMatch(m) {
   };
 }
 
-function playerPhotoSrc(p) {
-  return assetUrl(p?.photoUrl || p?.photo || '');
+function trackOf(params) {
+  return String(params?.track || '').toLowerCase() === 'doubles' ? 'doubles' : 'singles';
 }
 
-function drawPlayerHtml(p, { winnerId = '', score = '' } = {}) {
+function teamLabel(side) {
+  return side?.label || side?.teamId || '—';
+}
+
+function playerPhotoSrc(p) {
+  const raw = String(p?.photoUrl || p?.photo || '').trim();
+  if (!raw || /placeholder/i.test(raw)) return '';
+  return assetUrl(raw);
+}
+
+function drawPlayerHtml(p, { winnerId = '' } = {}) {
   const name = p?.name || p?.id || '—';
   const won = !!(winnerId && p?.id === winnerId);
   const photo = playerPhotoSrc(p);
   const initial = String(name).trim().slice(0, 1) || '·';
+  const rank = Number(p?.rank || 0);
   return `<div class="draw-player${won ? ' is-winner' : ''}">
-    <span class="draw-avatar" aria-hidden="true">
+    <span class="draw-avatar${photo ? '' : ' is-fallback'}" aria-hidden="true">
       ${
         photo
           ? `<img src="${esc(photo)}" alt="" loading="lazy" onerror="this.remove()" />`
@@ -397,27 +418,25 @@ function drawPlayerHtml(p, { winnerId = '', score = '' } = {}) {
       <span class="draw-avatar-fallback">${esc(initial)}</span>
     </span>
     <span class="draw-player-name">${esc(name)}</span>
-    ${p?.rank ? `<span class="draw-player-rank">${esc(p.rank)}</span>` : ''}
-    ${won && score ? `<span class="draw-player-score">${esc(score)}</span>` : ''}
+    ${rank > 0 ? `<span class="draw-player-rank">${esc(rank)}</span>` : ''}
   </div>`;
 }
 
 function drawMatchHtml(m, index) {
   const sides = m.players || [];
-  const st = MATCH_STATUS_ZH[m.status] || m.statusText || m.status || '';
+  const live = m.status === 'in_progress';
+  const done = m.status === 'finished';
+  const st = live || done ? MATCH_STATUS_ZH[m.status] || m.statusText || '' : '';
   const winnerId = m.winnerPlayerId || '';
-  const statusClass =
-    m.status === 'in_progress' ? 'is-live' : m.status === 'finished' ? 'is-done' : '';
-  return `<article class="draw-card ${statusClass}">
-    <header class="draw-card-meta">
-      <span class="draw-card-no">${esc(index)}</span>
-      <span class="draw-status">${esc(st)}</span>
-      ${m.court ? `<span>${esc(m.court)}</span>` : ''}
-      ${m.startAtLocal ? `<span>${esc(m.startAtLocal)}</span>` : ''}
-      ${m.scoreText ? `<span class="draw-card-score">${esc(m.scoreText)}</span>` : ''}
+  const meta = [st, m.court, m.startAtLocal].filter(Boolean);
+  return `<article class="draw-match${live ? ' is-live' : ''}${done ? ' is-done' : ''}">
+    <header class="draw-match-meta">
+      <span class="draw-match-no">${esc(index)}</span>
+      ${meta.length ? `<span class="draw-match-info">${esc(meta.join(' · '))}</span>` : '<span></span>'}
+      ${m.scoreText ? `<span class="draw-match-score">${esc(m.scoreText)}</span>` : ''}
     </header>
-    <div class="draw-card-players">
-      ${sides.map((p) => drawPlayerHtml(p, { winnerId, score: m.scoreText || '' })).join('')}
+    <div class="draw-match-players">
+      ${sides.map((p) => drawPlayerHtml(p, { winnerId })).join('')}
     </div>
   </article>`;
 }
@@ -433,7 +452,7 @@ function drawBoardHtml(matches, roundLabel) {
         (half) => `
       <section class="draw-half">
         <h4>${esc(half.title || roundLabel || '签表')}</h4>
-        <div class="draw-ties">
+        <div class="draw-pairs">
         ${(half.quarters || [])
           .map((q) => {
             const cards = (q.matches || [])
@@ -442,16 +461,15 @@ function drawBoardHtml(matches, roundLabel) {
                 return drawMatchHtml(m, seq);
               })
               .join('');
-            return `<div class="draw-tie">
-              ${q.title && half.quarters.length > 1 ? `<p class="draw-tie-title">${esc(q.title)}</p>` : ''}
-              <div class="draw-tie-body">
-                <div class="draw-tie-matches">${cards}</div>
-                ${
-                  q.nextHint
-                    ? `<div class="draw-tie-next"><span>${esc(q.nextHint.replace(/^胜者会师/, ''))}</span></div>`
-                    : ''
-                }
-              </div>
+            const paired = (q.matches || []).length > 1;
+            const nextLabel = q.nextLabel || '';
+            return `<div class="draw-pair${paired ? '' : ' is-single'}">
+              <div class="draw-pair-matches">${cards}</div>
+              ${
+                paired
+                  ? `<div class="draw-pair-join" aria-hidden="true"><span>${esc(nextLabel)}</span></div>`
+                  : ''
+              }
             </div>`;
           })
           .join('')}
@@ -603,7 +621,13 @@ async function renderPick(params) {
           <div>
             <p class="muted" style="margin:0 0 8px"><a href="#/tournament?id=${encodeURIComponent(entry.tournamentId || tournamentId)}">返回赛事</a></p>
             <h1>${esc(tourName)}</h1>
-            <p class="lead">${esc(dayLabel)}${md.roundLabel ? ` · ${esc(md.roundLabel)}` : ''}${locked ? ' · 已锁选' : ''}</p>
+            <p class="lead">单打 · ${esc(dayLabel)}${md.roundLabel ? ` · ${esc(md.roundLabel)}` : ''}${locked ? ' · 已锁选' : ''}</p>
+          </div>
+        </div>
+        <div class="track-switch">
+          <div class="seg">
+            <a href="#/pick?entryId=${encodeURIComponent(entry.id || entryId)}&tournamentId=${encodeURIComponent(entry.tournamentId || tournamentId)}" class="active">单打选人</a>
+            <a href="#/doubles-pick?tournamentId=${encodeURIComponent(entry.tournamentId || tournamentId)}">双打选人</a>
           </div>
         </div>
         <div class="panel">
@@ -741,31 +765,80 @@ async function renderPick(params) {
 }
 
 /* ---------- Tournament ---------- */
-async function renderDoublesPanel(tournamentId, onDone) {
-  const hint = document.getElementById('doubles-hint');
-  const body = document.getElementById('doubles-body');
-  if (!hint || !body) return;
+function doublesStatusZh(d) {
+  const st = d?.status;
+  if (d?.playStatus === 'eliminated' && st === 'paired') return '已出局';
+  if (st === 'paired') return '已配对';
+  if (st === 'pending_pair') {
+    return Number(d.currentPick?.partnerUserId) === Number(d.randomPartnerId ?? -1)
+      ? '等待随机匹配'
+      : '待队友互选';
+  }
+  if (st === 'failed_pair') return '配对失败';
+  return '待首日选队友';
+}
+
+function bindTrackSwitch(tournamentId) {
+  document.querySelectorAll('#track-seg [data-track]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const track = btn.getAttribute('data-track') === 'doubles' ? 'doubles' : 'singles';
+      document.querySelectorAll('#track-seg [data-track]').forEach((el) => {
+        el.classList.toggle('active', el === btn);
+      });
+      document.querySelectorAll('[data-track-panel]').forEach((panel) => {
+        panel.hidden = panel.getAttribute('data-track-panel') !== track;
+      });
+      const next =
+        track === 'doubles'
+          ? `#/tournament?id=${encodeURIComponent(tournamentId)}&track=doubles`
+          : `#/tournament?id=${encodeURIComponent(tournamentId)}`;
+      history.replaceState(null, '', next);
+    });
+  });
+}
+
+async function fillDoublesTrack(tournamentId, { drawReady = false } = {}) {
+  const hint = document.getElementById('doubles-status');
+  const actions = document.getElementById('doubles-actions');
+  const revive = document.getElementById('doubles-revive-panel');
+  if (!hint || !actions) return;
   try {
-    const boardRes = await Api.getDoublesPickBoard(tournamentId);
-    const d = boardRes.data || {};
-    const st = d.status;
-    const wantRandom =
-      d.currentPick && Number(d.currentPick.partnerUserId) === Number(d.randomPartnerId ?? -1);
-    const stZh =
-      st === 'paired'
-        ? '已配对'
-        : st === 'pending_pair'
-          ? wantRandom
-            ? '等待随机匹配'
-            : '待队友互选'
-          : st === 'failed_pair'
-            ? '配对失败'
-            : '待首日选队友';
-    hint.textContent = `状态：${stZh} · 第 ${d.dayIndex || 1} 日 · 个人分 ${d.personalPoints ?? 0} · 组合线 ${d.coeffPoints ?? 0}`;
-    if (d.playStatus === 'eliminated' && st === 'paired') {
-      body.innerHTML = `<p style="margin:8px 0 0">已出局。可尝试使用双打复活卡。</p>
-        <button type="button" class="btn ghost" id="d-revive">查看复活</button>`;
-      document.getElementById('d-revive')?.addEventListener('click', async () => {
+    const meRes = await Api.getDoublesMe(tournamentId);
+    const entry = meRes.data?.entry || null;
+    if (!entry) {
+      hint.textContent = '单打落位后自动获得本站双打席。双打无资格赛，只打正赛。';
+      actions.innerHTML = '';
+      return;
+    }
+    let board = null;
+    try {
+      const pickRes = await Api.getDoublesPickBoard(tournamentId);
+      board = pickRes.data || null;
+    } catch {
+      board = null;
+    }
+    const d = board || entry;
+    const dayIndex = d.dayIndex || entry.dayIndex || 1;
+    hint.textContent = `${doublesStatusZh(d)} · 第 ${dayIndex} 日 · 个人分 ${d.personalPoints ?? entry.personalPoints ?? 0} · 组合线 ${d.coeffPoints ?? entry.coeffPoints ?? 0}`;
+    const partner = d.partnerNickname || entry.partnerNickname || '';
+    const canPick = !!drawReady && entry.playStatus !== 'eliminated';
+    actions.innerHTML = `
+      ${partner ? `<p class="muted" style="margin:8px 0 0">队友 ${esc(partner)}</p>` : ''}
+      <div class="row" style="margin-top:12px;flex-wrap:wrap;gap:8px">
+        ${
+          canPick
+            ? `<a class="btn" href="#/doubles-pick?tournamentId=${encodeURIComponent(tournamentId)}">双打选人</a>`
+            : entry.playStatus === 'eliminated'
+              ? ''
+              : `<p class="muted" style="margin:0">正赛签表公布后开放双打选人。</p>`
+        }
+      </div>`;
+    if (entry.playStatus === 'eliminated' && entry.status === 'paired' && revive) {
+      revive.hidden = false;
+      const reviveHint = document.getElementById('doubles-revive-hint');
+      const reviveBtn = document.getElementById('doubles-revive-btn');
+      if (reviveHint) reviveHint.textContent = '已出局。可尝试使用双打复活卡。';
+      reviveBtn?.addEventListener('click', async () => {
         try {
           const elig = await Api.getDoublesReviveEligibility(tournamentId);
           const info = elig.data || {};
@@ -781,40 +854,47 @@ async function renderDoublesPanel(tournamentId, onDone) {
           if (!confirm(`使用「${card.label || card.id}」复活？代选 ${info.autoPick?.teamName || ''}`)) return;
           const r = await Api.useDoublesRevive(tournamentId, card.id);
           toast((r.data && r.data.message) || '复活成功');
-          onDone?.();
+          fillDoublesTrack(tournamentId, { drawReady });
         } catch (err) {
           toast(err.message || '复活失败');
         }
       });
-      return;
     }
+  } catch (err) {
+    hint.textContent =
+      err.message && /席位/.test(err.message)
+        ? '单打落位后自动获得本站双打席。'
+        : err.message || '暂无双打席位。';
+    actions.innerHTML = '';
+  }
+}
 
+async function renderDoublesPick(params) {
+  const tournamentId = params.tournamentId || params.id || '';
+  if (!requireAuth(`/doubles-pick?tournamentId=${tournamentId}`)) return;
+  if (!tournamentId) {
+    go('/');
+    return;
+  }
+  app.innerHTML = shell(`<div class="panel"><p class="muted">加载双打选人…</p></div>`, '/');
+  try {
+    const [tourRes, boardRes] = await Promise.all([
+      Api.getTournament(tournamentId).catch((err) => ({ ok: false, message: err.message })),
+      Api.getDoublesPickBoard(tournamentId),
+    ]);
+    if (!boardRes.ok) throw new Error(boardRes.message || '加载失败');
+    const d = boardRes.data || {};
+    const tourName = tourRes.ok ? tourRes.data?.name || '双打选人' : '双打选人';
     const matches = d.matches || [];
     const consumed = new Set(d.consumedTeamIds || []);
+    const locked = !!(d.currentPick && d.currentPick.locked);
+    const eliminated = d.playStatus === 'eliminated' && d.status === 'paired';
+    const canPick = !eliminated && matches.length > 0;
     const randomId = Number(d.randomPartnerId ?? -1);
     const savedPartner =
       d.currentPick && d.currentPick.partnerUserId != null
         ? Number(d.currentPick.partnerUserId)
         : null;
-    const partnerOpts = [
-      `<option value="${randomId}"${savedPartner === randomId ? ' selected' : ''}>随机匹配</option>`,
-      ...(d.partners || []).map((p) => {
-        const uid = Number(p.userId);
-        return `<option value="${esc(uid)}"${savedPartner === uid ? ' selected' : ''}>${esc(p.nickname)} (#${esc(uid)})</option>`;
-      }),
-    ];
-    const failNote =
-      st === 'failed_pair'
-        ? `<p style="margin:8px 0 0">上次互选未成功。可改选指定队友或「随机匹配」后重新提交。</p>`
-        : '';
-    const partnerBlock = d.needPartner
-      ? `${failNote}<label style="display:block;margin:8px 0">队友
-          <select id="d-partner">${partnerOpts.join('')}</select>
-        </label>
-        <p class="muted" style="margin:0 0 8px">可选指定队友（须互选）或「随机匹配」（所有选随机的玩家两两配对），并各自提交主选组合。</p>`
-      : d.partnerUserId
-        ? `<p style="margin:8px 0">队友用户 #${esc(d.partnerUserId)}</p>`
-        : '';
 
     let dMode = 'main';
     let selected = d.currentPick?.mainMatchId
@@ -824,94 +904,141 @@ async function renderDoublesPanel(tournamentId, onDone) {
       ? { matchId: d.currentPick.altMatchId, teamId: d.currentPick.altTeamId }
       : null;
     let useAltOpp = !!(d.currentPick && d.currentPick.useAltOnOpponentChange);
-    const locked = !!(d.currentPick && d.currentPick.locked);
 
-    const paintDoubles = () => {
+    const findTeam = (mid, tid) => {
+      const m = matches.find((x) => x.id === mid);
+      const side = [m?.teamA, m?.teamB].find((s) => s && s.teamId === tid);
+      return side ? teamLabel(side) : tid || '';
+    };
+
+    const paint = () => {
+      const mainLabel = selected ? findTeam(selected.matchId, selected.teamId) : '未选 · 点组合设主选';
+      const altLabel = altSelected ? findTeam(altSelected.matchId, altSelected.teamId) : '未选（可选）';
+      const partnerOpts = [
+        `<option value="${randomId}"${savedPartner === randomId ? ' selected' : ''}>随机匹配</option>`,
+        ...(d.partners || []).map((p) => {
+          const uid = Number(p.userId);
+          return `<option value="${esc(uid)}"${savedPartner === uid ? ' selected' : ''}>${esc(p.nickname)}</option>`;
+        }),
+      ];
       const matchHtml =
         matches
           .map((m) => {
             const sides = [m.teamA, m.teamB].filter(Boolean);
-            return `<div class="d-match" style="border-top:1px solid var(--line-soft);padding:10px 0">
-              <div class="muted" style="font-size:0.82rem">${esc(m.status)} · ${esc(m.court || '')} ${esc(m.scoreText || '')}</div>
-              <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:6px">
+            const st = MATCH_STATUS_ZH[m.status] || m.statusText || m.status || '';
+            return `<div class="pick-match">
+              <div class="pick-match__meta muted">${esc(st)}${m.court ? ` · ${esc(m.court)}` : ''}${m.scoreText ? ` · ${esc(m.scoreText)}` : ''}</div>
+              <div class="pick-sides">
                 ${sides
                   .map((side) => {
                     const tid = side.teamId || '';
-                    const disabled = consumed.has(tid) || locked;
-                    const isMain =
-                      selected && selected.matchId === m.id && selected.teamId === tid;
-                    const isAlt =
-                      altSelected &&
-                      altSelected.matchId === m.id &&
-                      altSelected.teamId === tid;
-                    return `<button type="button" class="btn ghost sm d-pick-team ${isMain ? 'active' : ''} ${isAlt ? 'is-alt' : ''}" data-match="${esc(m.id)}" data-team="${esc(tid)}" ${disabled ? 'disabled' : ''}>${esc(side.label || tid)}${disabled && consumed.has(tid) ? '（已用）' : ''}${isMain ? ' · 主选' : ''}${isAlt ? ' · 备选' : ''}</button>`;
+                    const disabled = !canPick || consumed.has(tid) || locked || m.status === 'in_progress';
+                    const isMain = selected && selected.matchId === m.id && selected.teamId === tid;
+                    const isAlt = altSelected && altSelected.matchId === m.id && altSelected.teamId === tid;
+                    const cls = [
+                      'pick-side',
+                      isMain ? 'is-main' : '',
+                      isAlt ? 'is-alt' : '',
+                      disabled ? 'is-disabled' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ');
+                    return `<button type="button" class="${cls}" data-match="${esc(m.id)}" data-team="${esc(tid)}" ${disabled ? 'disabled' : ''}>
+                      ${esc(teamLabel(side))}${consumed.has(tid) ? '（已耗）' : ''}${isMain ? ' · 主选' : ''}${isAlt ? ' · 备选' : ''}
+                    </button>`;
                   })
                   .join('')}
               </div>
             </div>`;
           })
-          .join('') || `<p class="muted">暂无第 ${esc(d.dayIndex || 1)} 日双打赛程。</p>`;
+          .join('') || `<p class="muted">正赛签表公布后开放双打选人。</p>`;
 
-      const byeNote = d.hasDay1Bye
-        ? `<p class="muted">你获双打首日轮空，可不选人；提交则按选人结算。</p>`
-        : '';
-      body.innerHTML = `${partnerBlock}${byeNote}
-        ${
-          locked
-            ? ''
-            : `<div class="mode-switch" style="margin:8px 0">
-          <button type="button" class="btn ghost sm d-mode ${dMode === 'main' ? 'active' : ''}" data-mode="main">选主选</button>
-          <button type="button" class="btn ghost sm d-mode ${dMode === 'alt' ? 'active' : ''}" data-mode="alt">选备选</button>
-          ${altSelected ? `<button type="button" class="btn ghost sm" id="d-clear-alt">清除备选</button>` : ''}
-        </div>`
-        }
-        <div id="d-matches">${matchHtml}</div>
-        <p class="muted" id="d-selected" style="margin:8px 0"></p>
-        ${
-          altSelected && !locked
-            ? `<label class="row" style="margin:8px 0;gap:8px;align-items:center">
-          <input type="checkbox" id="d-use-alt-opp" ${useAltOpp ? 'checked' : ''}/>
-          <span class="muted">对手更换时启用备选</span>
-        </label>`
-            : ''
-        }
-        ${
-          locked
-            ? `<p class="muted">当日选人已锁定。</p>`
-            : `<button type="button" class="btn" id="d-submit" ${selected ? '' : 'disabled'}>提交双打选人</button>`
-        }`;
+      app.innerHTML = shell(
+        `
+        <div class="page-head">
+          <div>
+            <p class="muted" style="margin:0 0 8px"><a href="#/tournament?id=${encodeURIComponent(tournamentId)}&track=doubles">返回赛事</a></p>
+            <h1>${esc(tourName)}</h1>
+            <p class="lead">双打 · 第 ${esc(d.dayIndex || 1)} 日 · ${esc(doublesStatusZh(d))}${locked ? ' · 已锁选' : ''}</p>
+          </div>
+        </div>
+        <div class="track-switch">
+          <div class="seg">
+            <a href="#/pick?tournamentId=${encodeURIComponent(tournamentId)}">单打选人</a>
+            <a href="#/doubles-pick?tournamentId=${encodeURIComponent(tournamentId)}" class="active">双打选人</a>
+          </div>
+        </div>
+        <div class="panel">
+          ${d.hasDay1Bye ? `<p class="muted">你获双打首日轮空，可不选人；提交则按选人结算。</p>` : ''}
+          ${eliminated ? `<p class="muted">已出局，无法继续选人。</p>` : ''}
+          ${
+            d.needPartner
+              ? `${d.status === 'failed_pair' ? `<p>上次互选未成功。可改选指定队友或「随机匹配」后重新提交。</p>` : ''}
+                 <label class="partner-field">队友
+                   <select id="d-partner">${partnerOpts.join('')}</select>
+                 </label>
+                 <p class="muted">须同时选定队友（或随机匹配）与当日主选组合。</p>`
+              : d.partnerNickname
+                ? `<p>队友 ${esc(d.partnerNickname)}</p>`
+                : ''
+          }
+          <div class="pick-bar">
+            <div class="summary-row"><span class="muted">主选</span> <strong>${esc(mainLabel)}</strong></div>
+            <div class="summary-row"><span class="muted">备选</span> <span>${esc(altLabel)}</span></div>
+            ${
+              locked || !canPick
+                ? ''
+                : `<div class="mode-switch" style="margin-top:10px">
+              <button type="button" class="btn ghost sm d-mode ${dMode === 'main' ? 'active' : ''}" data-mode="main">选主选</button>
+              <button type="button" class="btn ghost sm d-mode ${dMode === 'alt' ? 'active' : ''}" data-mode="alt">选备选</button>
+              ${altSelected ? `<button type="button" class="btn ghost sm" id="d-clear-alt">清除备选</button>` : ''}
+            </div>`
+            }
+            ${
+              altSelected && !locked
+                ? `<label class="row" style="margin-top:10px;gap:8px;align-items:center">
+              <input type="checkbox" id="d-use-alt-opp" ${useAltOpp ? 'checked' : ''}/>
+              <span class="muted">对手更换时启用备选</span>
+            </label>`
+                : ''
+            }
+          </div>
+          <div id="d-matches">${matchHtml}</div>
+          ${
+            !canPick
+              ? ''
+              : locked
+                ? `<p class="muted" style="margin-top:12px">对应比赛已开赛，不可再改。</p>`
+                : `<div class="row" style="margin-top:14px;gap:8px">
+            <button type="button" class="btn" id="d-submit" ${selected ? '' : 'disabled'}>提交双打选人</button>
+          </div>`
+          }
+        </div>`,
+        '/',
+      );
 
-      const el = document.getElementById('d-selected');
-      if (el) {
-        const mainTxt = selected
-          ? `主选 ${selected.matchId} / ${selected.teamId}`
-          : '未选主选';
-        const altTxt = altSelected
-          ? ` · 备选 ${altSelected.matchId} / ${altSelected.teamId}`
-          : '';
-        el.textContent = mainTxt + altTxt;
-      }
-      body.querySelectorAll('.d-mode').forEach((btn) => {
+      app.querySelectorAll('.d-mode').forEach((btn) => {
         btn.addEventListener('click', () => {
           dMode = btn.getAttribute('data-mode') || 'main';
-          paintDoubles();
+          paint();
         });
       });
       document.getElementById('d-clear-alt')?.addEventListener('click', () => {
         altSelected = null;
         useAltOpp = false;
-        paintDoubles();
+        paint();
       });
       document.getElementById('d-use-alt-opp')?.addEventListener('change', (ev) => {
         useAltOpp = !!ev.target.checked;
       });
-      body.querySelectorAll('.d-pick-team').forEach((btn) => {
+      app.querySelectorAll('#d-matches .pick-side').forEach((btn) => {
         btn.addEventListener('click', () => {
-          if (locked) return;
+          if (locked || !canPick) return;
           const next = {
             matchId: btn.getAttribute('data-match'),
             teamId: btn.getAttribute('data-team'),
           };
+          if (!next.matchId || !next.teamId || consumed.has(next.teamId)) return;
           if (dMode === 'alt') {
             if (selected && next.matchId === selected.matchId) {
               toast('备选须与主选不同场');
@@ -925,11 +1052,14 @@ async function renderDoublesPanel(tournamentId, onDone) {
             }
             selected = next;
           }
-          paintDoubles();
+          paint();
         });
       });
       document.getElementById('d-submit')?.addEventListener('click', async () => {
-        if (!selected) return;
+        if (!selected) {
+          toast('请选择主选组合');
+          return;
+        }
         const payload = {
           mainMatchId: selected.matchId,
           mainTeamId: selected.teamId,
@@ -954,19 +1084,21 @@ async function renderDoublesPanel(tournamentId, onDone) {
         try {
           const r = await Api.submitDoublesPick(tournamentId, payload);
           toast((r.data && r.data.message) || '已提交');
-          onDone?.();
+          renderDoublesPick({ tournamentId });
         } catch (err) {
           toast(err.message || '提交失败');
         }
       });
     };
-    paintDoubles();
+
+    paint();
   } catch (err) {
-    hint.textContent =
-      err.message && /席位/.test(err.message)
-        ? '单打落位后自动获得本站双打席。'
-        : err.message || '暂无双打席位。';
-    body.innerHTML = '';
+    const noSeat = /席位/.test(err.message || '');
+    app.innerHTML = shell(
+      `<div class="panel"><p class="error">${esc(noSeat ? '单打落位后自动获得本站双打席。' : err.message)}</p>
+       <p><a href="#/tournament?id=${encodeURIComponent(tournamentId)}&track=doubles">返回赛事</a></p></div>`,
+      '/',
+    );
   }
 }
 
@@ -1018,6 +1150,19 @@ async function renderTournament(params) {
       drawRoundCode ||
       drawMatches[0]?.dayLabel ||
       '';
+    const doublesMatches = liveData.doublesMatches || [];
+    const doublesRoundCode =
+      liveData.doublesDay?.roundLabel ||
+      doublesMatches[0]?.roundLabel ||
+      '';
+    const doublesRound =
+      liveData.doublesDay?.dayLabel ||
+      doublesRoundCode ||
+      '';
+    const track = trackOf(params);
+    const singlesDrawHint = /^Q/i.test(String(drawRoundCode || ''))
+      ? '所有人可查看 · 仅资格赛选手可选人'
+      : '所有人可查看 · 在局选手可选人';
     const canPick = !!(entry && entry.status === 'alive' && entry.canPick !== false);
     const entryTotal = boardPublished
       ? boardData.entryTotal ?? rows.length
@@ -1083,19 +1228,26 @@ async function renderTournament(params) {
           <span class="muted">${headCountLabel}</span>
         </div>
       </div>
+      ${
+        t.blurb && !/模拟|示意|丘网|级别示意|本地 Seed|非官网/.test(String(t.blurb))
+          ? `<div class="panel"><p class="lead" style="margin:0">${esc(t.blurb)}</p></div>`
+          : ''
+      }
+      <div class="track-switch">
+        <div class="seg" id="track-seg">
+          <button type="button" data-track="singles" class="${track === 'singles' ? 'active' : ''}">单打</button>
+          <button type="button" data-track="doubles" class="${track === 'doubles' ? 'active' : ''}">双打</button>
+        </div>
+      </div>
+      <div data-track-panel="singles"${track === 'singles' ? '' : ' hidden'}>
       <div class="panel">
-        ${
-          t.blurb && !/模拟|示意|丘网|级别示意|本地 Seed|非官网/.test(String(t.blurb))
-            ? `<p class="lead" style="margin-top:0">${esc(t.blurb)}</p>`
-            : ''
-        }
         ${
           entry
             ? `<p>${esc(entrySummaryZh(entry, { openPlay }))}</p>
                <div class="row" style="margin-top:12px;flex-wrap:wrap;gap:8px">
                  ${
                    canPick
-                     ? `<a class="btn" href="#/pick?entryId=${encodeURIComponent(entry.id || '')}&tournamentId=${encodeURIComponent(id)}">今日选人</a>`
+                     ? `<a class="btn" href="#/pick?entryId=${encodeURIComponent(entry.id || '')}&tournamentId=${encodeURIComponent(id)}">单打选人</a>`
                      : entry.status === 'alive' && entry.pickBlockedReason
                        ? `<p class="muted" style="margin:0">${esc(entry.pickBlockedReason)}</p>`
                        : ''
@@ -1108,9 +1260,9 @@ async function renderTournament(params) {
               : openPlay
                 ? `<p>${esc(t.openPlayHint || t.registerBlockedReason || '本站不开放报名，首日选人即参赛')}</p>
                    <div class="row" style="margin-top:12px">
-                     <a class="btn" href="#/pick?tournamentId=${encodeURIComponent(id)}">进入选人</a>
+                     <a class="btn" href="#/pick?tournamentId=${encodeURIComponent(id)}">进入单打选人</a>
                    </div>
-                   <p class="muted" style="margin-top:8px">提交首日主选后即视为正式参赛。</p>`
+                   <p class="muted" style="margin-top:8px">提交首日主选后即视为正式参赛，并获得本站双打席。</p>`
                 : tourRes.ok
                   ? `<p class="muted">${esc(t.registerBlockedReason || '当前不可报名')}</p>`
                   : ''
@@ -1124,8 +1276,8 @@ async function renderTournament(params) {
       <div class="panel draw-panel">
         <div class="draw-panel-head">
           <div>
-            <h3>签表</h3>
-            <p class="muted">所有人可查看；资格赛选人仅限资格赛选手</p>
+            <h3>单打签表</h3>
+            <p class="muted">${drawMatches.length ? `${esc(drawMatches.length)} 场 · ` : ''}${esc(singlesDrawHint)}</p>
           </div>
           ${drawRound ? `<span class="draw-round-pill">${esc(drawRound)}</span>` : ''}
         </div>
@@ -1135,14 +1287,9 @@ async function renderTournament(params) {
             : drawBoardHtml(drawMatches, drawRoundCode || drawRound)
         }
       </div>
-      <div class="panel" id="doubles-panel">
-        <h3 style="margin-top:0">本站双打</h3>
-        <p class="muted" id="doubles-hint" style="margin:0">加载双打席位…</p>
-        <div id="doubles-body"></div>
-      </div>
       <div class="panel">
         <div class="row" style="justify-content:space-between;margin-bottom:8px">
-          <h3 style="margin:0">参赛名单</h3>
+          <h3 style="margin:0">单打名单</h3>
           <span class="muted">${esc(boardMeta)}</span>
         </div>
         ${
@@ -1152,6 +1299,32 @@ async function renderTournament(params) {
               ? boardListHtml(rows)
               : `<p class="muted" style="margin:0">${esc(boardHint)}</p>`
         }
+      </div>
+      </div>
+      <div data-track-panel="doubles"${track === 'doubles' ? '' : ' hidden'}>
+      <div class="panel">
+        <p class="muted" id="doubles-status" style="margin:0">加载双打席位…</p>
+        <div id="doubles-actions"></div>
+      </div>
+      <div class="panel" id="doubles-revive-panel" hidden>
+        <h3 style="margin-top:0">双打复活</h3>
+        <p class="muted" id="doubles-revive-hint" style="margin-top:0">已出局。可尝试使用双打复活卡。</p>
+        <button type="button" class="btn ghost" id="doubles-revive-btn">使用双打复活卡</button>
+      </div>
+      <div class="panel draw-panel">
+        <div class="draw-panel-head">
+          <div>
+            <h3>双打签表</h3>
+            <p class="muted">${doublesMatches.length ? `${esc(doublesMatches.length)} 场 · ` : ''}双打无资格赛，仅正赛 · 所有人可查看</p>
+          </div>
+          ${doublesRound ? `<span class="draw-round-pill">${esc(doublesRound)}</span>` : ''}
+        </div>
+        ${
+          doublesMatches.length
+            ? drawBoardHtml(doublesMatches, doublesRoundCode || doublesRound)
+            : `<p class="muted" style="margin:0">正赛开始后公布双打签表。</p>`
+        }
+      </div>
       </div>
     `,
       '/',
@@ -1171,12 +1344,8 @@ async function renderTournament(params) {
       }
     });
 
-    if (getToken()) {
-      renderDoublesPanel(id, () => renderTournament(params));
-    } else {
-      const hint = document.getElementById('doubles-hint');
-      if (hint) hint.textContent = '登录后可查看本站双打席位与组队。';
-    }
+    bindTrackSwitch(id);
+    fillDoublesTrack(id, { drawReady: doublesMatches.length > 0 });
 
     if (entry && entry.id && entry.status === 'eliminated') {
       fillTournamentRevivePanel(entry.id, () => renderTournament(params));
@@ -2135,6 +2304,7 @@ async function render() {
   if (path === '/' || path === '/home' || path === '/calendar') return renderCalendar(params);
   if (path === '/tournament') return renderTournament(params);
   if (path === '/pick') return renderPick(params);
+  if (path === '/doubles-pick') return renderDoublesPick(params);
   if (path === '/my-picks') return renderMyPicks(params);
   if (path === '/board') return renderBoard(params);
   if (path === '/rank') return renderRank(params);

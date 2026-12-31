@@ -361,10 +361,48 @@ button {
   font-size: 0.84rem;
 }
 
-.seg button.active {
+.seg button.active,
+.seg a.active {
   background: #fff;
   color: var(--brand);
   box-shadow: 0 1px 2px rgba(21, 32, 24, 0.06);
+}
+
+.seg a {
+  display: inline-flex;
+  align-items: center;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  padding: 7px 12px;
+  border-radius: 6px;
+  font-weight: 600;
+  font-size: 0.84rem;
+  text-decoration: none;
+}
+
+.seg a:hover {
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.track-switch {
+  margin: 0 0 18px;
+}
+
+.partner-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 12px;
+}
+
+.partner-field select {
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 10px 12px;
 }
 
 .toast {
@@ -918,12 +956,16 @@ button {
   border-color: var(--warn);
 }
 
+.draw-panel {
+  overflow: hidden;
+}
+
 .draw-panel-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 16px;
+  margin-bottom: 18px;
 }
 
 .draw-panel-head h3 {
@@ -937,119 +979,138 @@ button {
 
 .draw-round-pill {
   flex: none;
-  border: 1px solid var(--line);
+  border: 1px solid #cfe3d7;
   background: var(--brand-soft);
   color: var(--brand);
   border-radius: 999px;
-  padding: 4px 10px;
-  font-size: 0.82rem;
-  font-weight: 650;
+  padding: 5px 11px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
 }
 
 .draw-board {
   display: grid;
-  gap: 18px;
+  gap: 22px;
 }
 
 .draw-board-2 {
   grid-template-columns: 1fr 1fr;
+  gap: 20px 28px;
 }
 
 .draw-half h4 {
-  margin: 0 0 10px;
-  font-size: 0.82rem;
+  margin: 0 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 0.78rem;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.12em;
   color: var(--muted);
-  text-transform: none;
 }
 
-.draw-ties {
+.draw-pairs {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 
-.draw-tie-title {
-  margin: 0 0 6px;
-  color: var(--muted);
-  font-size: 0.75rem;
-  font-weight: 650;
-}
-
-.draw-tie-body {
+.draw-pair {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 42px;
-  gap: 0;
+  grid-template-columns: minmax(0, 1fr) 54px;
   align-items: stretch;
 }
 
-.draw-tie-matches {
-  display: flex;
-  flex-direction: column;
+.draw-pair.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.draw-pair-matches {
+  display: grid;
+  grid-template-rows: 1fr 1fr;
   gap: 8px;
 }
 
-.draw-tie-next {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
+.draw-pair.is-single .draw-pair-matches {
+  grid-template-rows: auto;
 }
 
-.draw-tie-next::before {
+.draw-pair-join {
+  position: relative;
+}
+
+.draw-pair-join::before {
   content: "";
   position: absolute;
-  left: 0;
-  top: 22%;
-  bottom: 22%;
-  width: 14px;
-  border: 1.5px solid #b7c9be;
-  border-left: 0;
-  border-radius: 0 8px 8px 0;
+  left: 10px;
+  top: 25%;
+  bottom: 25%;
+  border-left: 2px solid #9bb8a8;
 }
 
-.draw-tie-next span {
-  position: relative;
-  z-index: 1;
-  margin-left: 10px;
-  min-width: 28px;
-  text-align: center;
-  font-size: 0.72rem;
-  font-weight: 700;
+.draw-pair-join::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  width: 12px;
+  border-top: 2px solid #9bb8a8;
+}
+
+.draw-pair-join span {
+  position: absolute;
+  left: 24px;
+  top: 50%;
+  transform: translateY(-50%);
+  min-width: 26px;
   color: var(--brand);
-  background: var(--surface);
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
 }
 
-.draw-card {
+.draw-match {
+  position: relative;
   border: 1px solid var(--line);
-  background: var(--surface-2);
+  background: #fff;
   border-radius: 10px;
-  overflow: hidden;
+  overflow: visible;
+  box-shadow: 0 1px 0 rgba(21, 32, 24, 0.03);
 }
 
-.draw-card.is-live {
+.draw-pair:not(.is-single) .draw-match::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: -12px;
+  width: 12px;
+  border-top: 2px solid #9bb8a8;
+}
+
+.draw-match.is-live {
   border-color: #e0b15a;
   background: #fffaf1;
 }
 
-.draw-card.is-done {
-  background: #f4faf6;
+.draw-match.is-done {
+  background: #fff;
 }
 
-.draw-card-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 8px;
+.draw-match-meta {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  gap: 8px;
   align-items: center;
-  padding: 6px 10px;
+  padding: 5px 10px;
   color: var(--muted);
-  font-size: 0.72rem;
+  font-size: 0.7rem;
+  background: var(--surface-2);
   border-bottom: 1px solid var(--line-soft);
+  border-radius: 9px 9px 0 0;
 }
 
-.draw-card-no {
-  min-width: 18px;
+.draw-match-no {
+  width: 18px;
   height: 18px;
   border-radius: 999px;
   display: inline-flex;
@@ -1058,34 +1119,40 @@ button {
   background: #e7eee9;
   color: var(--ink-soft);
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
-.draw-status {
-  font-weight: 650;
+.draw-match-info {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.draw-card.is-live .draw-status {
+.draw-match.is-live .draw-match-info {
   color: var(--warn);
+  font-weight: 700;
 }
 
-.draw-card.is-done .draw-status {
+.draw-match.is-done .draw-match-info {
   color: var(--brand);
-}
-
-.draw-card-score {
-  margin-left: auto;
-  color: var(--ink);
   font-weight: 650;
 }
 
-.draw-card-players {
+.draw-match-score {
+  color: var(--ink);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.draw-match-players {
   display: flex;
   flex-direction: column;
 }
 
 .draw-player {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) auto auto;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
   gap: 8px;
   align-items: center;
   padding: 7px 10px;
@@ -1093,6 +1160,10 @@ button {
 
 .draw-player + .draw-player {
   border-top: 1px solid var(--line-soft);
+}
+
+.draw-player:last-child {
+  border-radius: 0 0 9px 9px;
 }
 
 .draw-player.is-winner {
@@ -1103,10 +1174,15 @@ button {
   font-weight: 700;
 }
 
+.draw-match.is-done .draw-player:not(.is-winner) .draw-player-name {
+  color: var(--muted);
+  font-weight: 500;
+}
+
 .draw-avatar {
   position: relative;
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
   overflow: hidden;
   background: #dce8e1;
@@ -1125,7 +1201,7 @@ button {
 }
 
 .draw-avatar-fallback {
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-weight: 700;
   color: var(--ink-soft);
 }
@@ -1135,13 +1211,13 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.92rem;
+  font-size: 0.9rem;
+  font-weight: 550;
 }
 
-.draw-player-rank,
-.draw-player-score {
+.draw-player-rank {
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: 0.72rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1174,7 +1250,7 @@ button {
     grid-template-columns: 1fr;
   }
 
-  .draw-tie-body {
-    grid-template-columns: minmax(0, 1fr) 36px;
+  .draw-pair {
+    grid-template-columns: minmax(0, 1fr) 46px;
   }
 }
