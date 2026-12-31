@@ -1,5 +1,6 @@
 import { Api, Auth, getUser } from './api.js';
 import { clearSession, getToken } from './auth.js';
+import { groupDrawTree } from './drawTree.js';
 import { enrichCard, enrichCards } from './reviveCard.js';
 
 const app = document.getElementById('app');
@@ -366,6 +367,58 @@ function formatBoardRow(row) {
   };
 }
 
+function normalizeDrawMatch(m) {
+  if (m?.players?.length) return m;
+  return {
+    ...m,
+    players: [
+      { id: m.playerAId || m.playerA || 'a', name: m.playerA || m.player_a_name || '—' },
+      { id: m.playerBId || m.playerB || 'b', name: m.playerB || m.player_b_name || '—' },
+    ],
+  };
+}
+
+function drawMatchHtml(m) {
+  const sides = m.players || [];
+  const st = MATCH_STATUS_ZH[m.status] || m.statusText || m.status || '';
+  const winnerId = m.winnerPlayerId || '';
+  return `<div class="draw-match">
+    <div class="pick-match__meta muted">${esc(st)}${m.court ? ` · ${esc(m.court)}` : ''}${m.scoreText ? ` · ${esc(m.scoreText)}` : ''}</div>
+    <div class="draw-sides">
+      ${sides
+        .map((p) => {
+          const won = winnerId && (p.id === winnerId);
+          return `<span class="draw-side${won ? ' is-winner' : ''}">${esc(playerLabel(p))}</span>`;
+        })
+        .join('<span class="draw-vs muted">vs</span>')}
+    </div>
+  </div>`;
+}
+
+function drawBoardHtml(matches, roundLabel) {
+  const list = (matches || []).map(normalizeDrawMatch);
+  if (!list.length) return '<p class="muted" style="margin:0">签表尚未公布。</p>';
+  const tree = groupDrawTree(list, roundLabel || '本轮');
+  return tree
+    .map(
+      (half) => `
+      <section class="draw-half">
+        <h4>${esc(half.title || roundLabel || '签表')}</h4>
+        ${(half.quarters || [])
+          .map(
+            (q) => `
+          <div class="draw-quarter">
+            ${q.title && half.quarters.length > 1 ? `<p class="muted draw-quarter-title">${esc(q.title)}</p>` : ''}
+            ${(q.matches || []).map(drawMatchHtml).join('')}
+            ${q.nextHint ? `<p class="muted draw-next">${esc(q.nextHint)}</p>` : ''}
+          </div>`,
+          )
+          .join('')}
+      </section>`,
+    )
+    .join('');
+}
+
 function boardListHtml(rows) {
   if (!rows.length) return '<p class="empty">暂无选人数据</p>';
   return `
@@ -405,6 +458,245 @@ function boardListHtml(rows) {
     </div>`;
 }
 
+/* ---------- Singles pick ---------- */
+const MATCH_STATUS_ZH = {
+  scheduled: '未开赛',
+  in_progress: '比赛中',
+  finished: '完赛',
+};
+
+function playerLabel(p) {
+  if (!p) return '';
+  const rank = p.rank ? ` R${p.rank}` : '';
+  return `${p.name || p.id}${rank}`;
+}
+
+async function renderPick(params) {
+  if (!requireAuth(`/pick?entryId=${params.entryId || ''}&tournamentId=${params.tournamentId || ''}`))
+    return;
+  const entryId = params.entryId || '';
+  const tournamentId = params.tournamentId || '';
+  if (!entryId && !tournamentId) {
+    go('/');
+    return;
+  }
+  app.innerHTML = shell(`<div class="panel"><p class="muted">加载今日选人…</p></div>`, '/');
+  try {
+    const res = await Api.getMatchDay(entryId || undefined, tournamentId || undefined);
+    if (!res.ok) throw new Error(res.message || '加载失败');
+    const d = res.data || {};
+    const entry = d.entry || {};
+    const md = d.matchDay || {};
+    const matches = md.matches || d.matches || [];
+    const consumed = new Set(d.consumedPlayerIds || []);
+    const cur = d.currentPick || {};
+    const locked = !!cur.locked;
+    const canPick = d.canPick !== false && entry.canPick !== false;
+    const pickBlocked = d.pickBlockedReason || entry.pickBlockedReason || '';
+    const tourName = entry.tournamentName || md.tournamentName || '今日选人';
+    const dayLabel = md.dayLabel || (md.dayIndex ? `第 ${md.dayIndex} 日` : '');
+    const byeHint =
+      (entry.hasDay1Bye || entry.hasByeDay1) && !cur.main
+        ? `<p class="muted">你获本签表首日轮空，无需选人；若仍提交选人则按选人结算。</p>`
+        : '';
+
+    let selectMode = 'main';
+    let mainMatchId = cur.main?.matchId || cur.mainMatchId || '';
+    let mainPlayerId = cur.main?.playerId || cur.mainPlayerId || '';
+    let altMatchId = cur.alt?.matchId || cur.altMatchId || '';
+    let altPlayerId = cur.alt?.playerId || cur.altPlayerId || '';
+    let useAltOnOpponentChange = !!(
+      cur.useAltOnOpponentChange ?? cur.use_alt_on_opponent_change
+    );
+
+    const findName = (mid, pid) => {
+      const m = matches.find((x) => x.id === mid);
+      const p = (m?.players || []).find((x) => x.id === pid);
+      return p ? playerLabel(p) : pid || '';
+    };
+
+    const paint = () => {
+      const mainLabel = mainPlayerId
+        ? findName(mainMatchId, mainPlayerId)
+        : '未选 · 点球员设主选';
+      const altLabel = altPlayerId
+        ? findName(altMatchId, altPlayerId)
+        : '未选（可选）';
+      const matchHtml =
+        matches
+          .map((m) => {
+            const sides = m.players || [];
+            const st = MATCH_STATUS_ZH[m.status] || m.status || '';
+            return `<div class="pick-match">
+              <div class="pick-match__meta muted">${esc(st)}${m.court ? ` · ${esc(m.court)}` : ''}${m.scoreText ? ` · ${esc(m.scoreText)}` : ''}</div>
+              <div class="pick-sides">
+                ${sides
+                  .map((p) => {
+                    const tid = p.id || '';
+                    const disabled = !canPick || consumed.has(tid) || locked || m.status === 'in_progress';
+                    const isMain = mainPlayerId === tid && mainMatchId === m.id;
+                    const isAlt = altPlayerId === tid && altMatchId === m.id;
+                    const cls = [
+                      'pick-side',
+                      isMain ? 'is-main' : '',
+                      isAlt ? 'is-alt' : '',
+                      disabled ? 'is-disabled' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ');
+                    return `<button type="button" class="${cls}" data-match="${esc(m.id)}" data-player="${esc(tid)}" ${disabled ? 'disabled' : ''}>
+                      ${esc(playerLabel(p))}${consumed.has(tid) ? '（已耗）' : ''}${isMain ? ' · 主选' : ''}${isAlt ? ' · 备选' : ''}
+                    </button>`;
+                  })
+                  .join('')}
+              </div>
+            </div>`;
+          })
+          .join('') || `<p class="muted">${esc(pickBlocked || '暂无当日场次。')}</p>`;
+
+      app.innerHTML = shell(
+        `
+        <div class="page-head">
+          <div>
+            <p class="muted" style="margin:0 0 8px"><a href="#/tournament?id=${encodeURIComponent(entry.tournamentId || tournamentId)}">返回赛事</a></p>
+            <h1>${esc(tourName)}</h1>
+            <p class="lead">${esc(dayLabel)}${md.roundLabel ? ` · ${esc(md.roundLabel)}` : ''}${locked ? ' · 已锁选' : ''}</p>
+          </div>
+        </div>
+        <div class="panel">
+          ${byeHint}
+          ${!canPick && pickBlocked ? `<p class="muted">${esc(pickBlocked)}</p>` : ''}
+          <div class="pick-bar">
+            <div class="summary-row"><span class="muted">主选</span> <strong>${esc(mainLabel)}</strong></div>
+            <div class="summary-row"><span class="muted">备选</span> <span>${esc(altLabel)}</span></div>
+            ${
+            locked || !canPick
+              ? ''
+              : `<div class="mode-switch" style="margin-top:10px">
+              <button type="button" class="btn ghost sm mode-btn ${selectMode === 'main' ? 'active' : ''}" data-mode="main">选主选</button>
+              <button type="button" class="btn ghost sm mode-btn ${selectMode === 'alt' ? 'active' : ''}" data-mode="alt">选备选</button>
+              ${altPlayerId ? `<button type="button" class="btn ghost sm" id="clear-alt">清除备选</button>` : ''}
+            </div>`
+            }
+            ${
+              altPlayerId && !locked
+                ? `<label class="row" style="margin-top:10px;gap:8px;align-items:center">
+              <input type="checkbox" id="use-alt-opp" ${useAltOnOpponentChange ? 'checked' : ''}/>
+              <span class="muted">对手更换时启用备选</span>
+            </label>`
+                : ''
+            }
+          </div>
+          <div id="pick-matches">${matchHtml}</div>
+          ${
+            !canPick
+              ? ''
+              : locked
+              ? `<p class="muted" style="margin-top:12px">对应比赛已开赛，不可再改。</p>`
+              : `<div class="row" style="margin-top:14px;gap:8px">
+            <button type="button" class="btn" id="submit-pick" ${mainPlayerId ? '' : 'disabled'}>提交选人</button>
+            ${cur.main || cur.mainMatchId ? `<button type="button" class="btn ghost" id="clear-pick">清空当日选人</button>` : ''}
+          </div>`
+          }
+        </div>`,
+        '/',
+      );
+
+      app.querySelectorAll('.mode-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          selectMode = btn.getAttribute('data-mode') || 'main';
+          paint();
+        });
+      });
+      document.getElementById('clear-alt')?.addEventListener('click', () => {
+        altMatchId = '';
+        altPlayerId = '';
+        useAltOnOpponentChange = false;
+        paint();
+      });
+      document.getElementById('use-alt-opp')?.addEventListener('change', (ev) => {
+        useAltOnOpponentChange = !!ev.target.checked;
+      });
+      app.querySelectorAll('.pick-side').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (locked) return;
+          const mid = btn.getAttribute('data-match');
+          const pid = btn.getAttribute('data-player');
+          if (!mid || !pid || consumed.has(pid)) return;
+          if (selectMode === 'alt') {
+            if (mid === mainMatchId) {
+              toast('备选须与主选不同场');
+              return;
+            }
+            if (pid === mainPlayerId) {
+              toast('备选不能与主选同一人');
+              return;
+            }
+            altMatchId = mid;
+            altPlayerId = pid;
+          } else {
+            if (mid === altMatchId) {
+              altMatchId = '';
+              altPlayerId = '';
+              useAltOnOpponentChange = false;
+            }
+            mainMatchId = mid;
+            mainPlayerId = pid;
+          }
+          paint();
+        });
+      });
+      document.getElementById('submit-pick')?.addEventListener('click', async () => {
+        if (!mainMatchId || !mainPlayerId) {
+          toast('请选择主选');
+          return;
+        }
+        const payload = {
+          entryId: entry.id || entryId || undefined,
+          tournamentId: entry.tournamentId || tournamentId || undefined,
+          main: { matchId: mainMatchId, playerId: mainPlayerId },
+          useAltOnOpponentChange: !!(altPlayerId && useAltOnOpponentChange),
+        };
+        if (altMatchId && altPlayerId) {
+          payload.alt = { matchId: altMatchId, playerId: altPlayerId };
+        }
+        try {
+          const r = await Api.submitPick(payload);
+          if (!r.ok) throw new Error(r.message || '提交失败');
+          toast('选人已提交');
+          renderPick({
+            entryId: entry.id || entryId,
+            tournamentId: entry.tournamentId || tournamentId,
+          });
+        } catch (err) {
+          toast(err.message || '提交失败');
+        }
+      });
+      document.getElementById('clear-pick')?.addEventListener('click', async () => {
+        if (!confirm('清空今日选人？')) return;
+        try {
+          await Api.clearPick(entry.id || entryId);
+          toast('已清空');
+          renderPick({
+            entryId: entry.id || entryId,
+            tournamentId: entry.tournamentId || tournamentId,
+          });
+        } catch (err) {
+          toast(err.message || '清空失败');
+        }
+      });
+    };
+
+    paint();
+  } catch (err) {
+    app.innerHTML = shell(
+      `<div class="panel"><p class="error">${esc(err.message)}</p>
+       <p><a href="#/">返回赛历</a></p></div>`,
+      '/',
+    );
+  }
+}
+
 /* ---------- Tournament ---------- */
 async function renderDoublesPanel(tournamentId, onDone) {
   const hint = document.getElementById('doubles-hint');
@@ -414,20 +706,20 @@ async function renderDoublesPanel(tournamentId, onDone) {
     const boardRes = await Api.getDoublesPickBoard(tournamentId);
     const d = boardRes.data || {};
     const st = d.status;
+    const wantRandom =
+      d.currentPick && Number(d.currentPick.partnerUserId) === Number(d.randomPartnerId ?? -1);
     const stZh =
       st === 'paired'
         ? '已配对'
         : st === 'pending_pair'
-          ? '待队友互选'
+          ? wantRandom
+            ? '等待随机匹配'
+            : '待队友互选'
           : st === 'failed_pair'
             ? '配对失败'
             : '待首日选队友';
     hint.textContent = `状态：${stZh} · 第 ${d.dayIndex || 1} 日 · 个人分 ${d.personalPoints ?? 0} · 组合线 ${d.coeffPoints ?? 0}`;
-    if (st === 'failed_pair') {
-      body.innerHTML = `<p style="margin:8px 0 0">配对失败：对方未互选你。</p>`;
-      return;
-    }
-    if (d.playStatus === 'eliminated') {
+    if (d.playStatus === 'eliminated' && st === 'paired') {
       body.innerHTML = `<p style="margin:8px 0 0">已出局。可尝试使用双打复活卡。</p>
         <button type="button" class="btn ghost" id="d-revive">查看复活</button>`;
       document.getElementById('d-revive')?.addEventListener('click', async () => {
@@ -456,88 +748,176 @@ async function renderDoublesPanel(tournamentId, onDone) {
 
     const matches = d.matches || [];
     const consumed = new Set(d.consumedTeamIds || []);
+    const randomId = Number(d.randomPartnerId ?? -1);
+    const savedPartner =
+      d.currentPick && d.currentPick.partnerUserId != null
+        ? Number(d.currentPick.partnerUserId)
+        : null;
+    const partnerOpts = [
+      `<option value="${randomId}"${savedPartner === randomId ? ' selected' : ''}>随机匹配</option>`,
+      ...(d.partners || []).map((p) => {
+        const uid = Number(p.userId);
+        return `<option value="${esc(uid)}"${savedPartner === uid ? ' selected' : ''}>${esc(p.nickname)} (#${esc(uid)})</option>`;
+      }),
+    ];
+    const failNote =
+      st === 'failed_pair'
+        ? `<p style="margin:8px 0 0">上次互选未成功。可改选指定队友或「随机匹配」后重新提交。</p>`
+        : '';
     const partnerBlock = d.needPartner
-      ? `<label style="display:block;margin:8px 0">队友
-          <select id="d-partner">
-            ${(d.partners || [])
-              .map(
-                (p) =>
-                  `<option value="${esc(p.userId)}">${esc(p.nickname)} (#${esc(p.userId)})</option>`,
-              )
-              .join('') || '<option value="">暂无其他席位</option>'}
-          </select>
+      ? `${failNote}<label style="display:block;margin:8px 0">队友
+          <select id="d-partner">${partnerOpts.join('')}</select>
         </label>
-        <p class="muted" style="margin:0 0 8px">须与队友互选，并各自提交主选组合。</p>`
+        <p class="muted" style="margin:0 0 8px">可选指定队友（须互选）或「随机匹配」（所有选随机的玩家两两配对），并各自提交主选组合。</p>`
       : d.partnerUserId
         ? `<p style="margin:8px 0">队友用户 #${esc(d.partnerUserId)}</p>`
         : '';
 
-    const matchHtml =
-      matches
-        .map((m) => {
-          const sides = [m.teamA, m.teamB].filter(Boolean);
-          return `<div class="d-match" style="border-top:1px solid var(--line-soft);padding:10px 0">
-            <div class="muted" style="font-size:0.82rem">${esc(m.status)} · ${esc(m.court || '')} ${esc(m.scoreText || '')}</div>
-            <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:6px">
-              ${sides
-                .map((side) => {
-                  const tid = side.teamId || '';
-                  const disabled = consumed.has(tid);
-                  return `<button type="button" class="btn ghost sm d-pick-team" data-match="${esc(m.id)}" data-team="${esc(tid)}" ${disabled ? 'disabled' : ''}>${esc(side.label || tid)}${disabled ? '（已用）' : ''}</button>`;
-                })
-                .join('')}
-            </div>
-          </div>`;
-        })
-        .join('') || `<p class="muted">暂无第 ${esc(d.dayIndex || 1)} 日双打赛程。</p>`;
-
-    body.innerHTML = `${partnerBlock}
-      <div id="d-matches">${matchHtml}</div>
-      <p class="muted" id="d-selected" style="margin:8px 0"></p>
-      <button type="button" class="btn" id="d-submit" disabled>提交双打选人</button>`;
-
-    let selected = d.currentPick
+    let dMode = 'main';
+    let selected = d.currentPick?.mainMatchId
       ? { matchId: d.currentPick.mainMatchId, teamId: d.currentPick.mainTeamId }
       : null;
-    const syncSel = () => {
-      const el = document.getElementById('d-selected');
-      const btn = document.getElementById('d-submit');
-      if (selected) {
-        if (el) el.textContent = `已选：${selected.matchId} / ${selected.teamId}`;
-        if (btn) btn.disabled = false;
-      }
-    };
-    syncSel();
-    body.querySelectorAll('.d-pick-team').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        selected = {
-          matchId: btn.getAttribute('data-match'),
-          teamId: btn.getAttribute('data-team'),
-        };
-        syncSel();
-      });
-    });
-    document.getElementById('d-submit')?.addEventListener('click', async () => {
-      if (!selected) return;
-      const payload = {
-        mainMatchId: selected.matchId,
-        mainTeamId: selected.teamId,
-      };
-      if (d.needPartner) {
-        payload.partnerUserId = Number(document.getElementById('d-partner')?.value || 0);
-        if (!payload.partnerUserId) {
-          toast('请选择队友');
-          return;
+    let altSelected = d.currentPick?.altMatchId
+      ? { matchId: d.currentPick.altMatchId, teamId: d.currentPick.altTeamId }
+      : null;
+    let useAltOpp = !!(d.currentPick && d.currentPick.useAltOnOpponentChange);
+    const locked = !!(d.currentPick && d.currentPick.locked);
+
+    const paintDoubles = () => {
+      const matchHtml =
+        matches
+          .map((m) => {
+            const sides = [m.teamA, m.teamB].filter(Boolean);
+            return `<div class="d-match" style="border-top:1px solid var(--line-soft);padding:10px 0">
+              <div class="muted" style="font-size:0.82rem">${esc(m.status)} · ${esc(m.court || '')} ${esc(m.scoreText || '')}</div>
+              <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:6px">
+                ${sides
+                  .map((side) => {
+                    const tid = side.teamId || '';
+                    const disabled = consumed.has(tid) || locked;
+                    const isMain =
+                      selected && selected.matchId === m.id && selected.teamId === tid;
+                    const isAlt =
+                      altSelected &&
+                      altSelected.matchId === m.id &&
+                      altSelected.teamId === tid;
+                    return `<button type="button" class="btn ghost sm d-pick-team ${isMain ? 'active' : ''} ${isAlt ? 'is-alt' : ''}" data-match="${esc(m.id)}" data-team="${esc(tid)}" ${disabled ? 'disabled' : ''}>${esc(side.label || tid)}${disabled && consumed.has(tid) ? '（已用）' : ''}${isMain ? ' · 主选' : ''}${isAlt ? ' · 备选' : ''}</button>`;
+                  })
+                  .join('')}
+              </div>
+            </div>`;
+          })
+          .join('') || `<p class="muted">暂无第 ${esc(d.dayIndex || 1)} 日双打赛程。</p>`;
+
+      const byeNote = d.hasDay1Bye
+        ? `<p class="muted">你获双打首日轮空，可不选人；提交则按选人结算。</p>`
+        : '';
+      body.innerHTML = `${partnerBlock}${byeNote}
+        ${
+          locked
+            ? ''
+            : `<div class="mode-switch" style="margin:8px 0">
+          <button type="button" class="btn ghost sm d-mode ${dMode === 'main' ? 'active' : ''}" data-mode="main">选主选</button>
+          <button type="button" class="btn ghost sm d-mode ${dMode === 'alt' ? 'active' : ''}" data-mode="alt">选备选</button>
+          ${altSelected ? `<button type="button" class="btn ghost sm" id="d-clear-alt">清除备选</button>` : ''}
+        </div>`
         }
+        <div id="d-matches">${matchHtml}</div>
+        <p class="muted" id="d-selected" style="margin:8px 0"></p>
+        ${
+          altSelected && !locked
+            ? `<label class="row" style="margin:8px 0;gap:8px;align-items:center">
+          <input type="checkbox" id="d-use-alt-opp" ${useAltOpp ? 'checked' : ''}/>
+          <span class="muted">对手更换时启用备选</span>
+        </label>`
+            : ''
+        }
+        ${
+          locked
+            ? `<p class="muted">当日选人已锁定。</p>`
+            : `<button type="button" class="btn" id="d-submit" ${selected ? '' : 'disabled'}>提交双打选人</button>`
+        }`;
+
+      const el = document.getElementById('d-selected');
+      if (el) {
+        const mainTxt = selected
+          ? `主选 ${selected.matchId} / ${selected.teamId}`
+          : '未选主选';
+        const altTxt = altSelected
+          ? ` · 备选 ${altSelected.matchId} / ${altSelected.teamId}`
+          : '';
+        el.textContent = mainTxt + altTxt;
       }
-      try {
-        const r = await Api.submitDoublesPick(tournamentId, payload);
-        toast((r.data && r.data.message) || '已提交');
-        onDone?.();
-      } catch (err) {
-        toast(err.message || '提交失败');
-      }
-    });
+      body.querySelectorAll('.d-mode').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          dMode = btn.getAttribute('data-mode') || 'main';
+          paintDoubles();
+        });
+      });
+      document.getElementById('d-clear-alt')?.addEventListener('click', () => {
+        altSelected = null;
+        useAltOpp = false;
+        paintDoubles();
+      });
+      document.getElementById('d-use-alt-opp')?.addEventListener('change', (ev) => {
+        useAltOpp = !!ev.target.checked;
+      });
+      body.querySelectorAll('.d-pick-team').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (locked) return;
+          const next = {
+            matchId: btn.getAttribute('data-match'),
+            teamId: btn.getAttribute('data-team'),
+          };
+          if (dMode === 'alt') {
+            if (selected && next.matchId === selected.matchId) {
+              toast('备选须与主选不同场');
+              return;
+            }
+            altSelected = next;
+          } else {
+            if (altSelected && next.matchId === altSelected.matchId) {
+              altSelected = null;
+              useAltOpp = false;
+            }
+            selected = next;
+          }
+          paintDoubles();
+        });
+      });
+      document.getElementById('d-submit')?.addEventListener('click', async () => {
+        if (!selected) return;
+        const payload = {
+          mainMatchId: selected.matchId,
+          mainTeamId: selected.teamId,
+          useAltOnOpponentChange: !!(altSelected && useAltOpp),
+        };
+        if (altSelected) {
+          payload.altMatchId = altSelected.matchId;
+          payload.altTeamId = altSelected.teamId;
+        }
+        if (d.needPartner) {
+          const raw = document.getElementById('d-partner')?.value;
+          if (raw === '' || raw == null) {
+            toast('请选择队友或随机匹配');
+            return;
+          }
+          payload.partnerUserId = Number(raw);
+          if (!Number.isFinite(payload.partnerUserId) || payload.partnerUserId === 0) {
+            toast('请选择队友或随机匹配');
+            return;
+          }
+        }
+        try {
+          const r = await Api.submitDoublesPick(tournamentId, payload);
+          toast((r.data && r.data.message) || '已提交');
+          onDone?.();
+        } catch (err) {
+          toast(err.message || '提交失败');
+        }
+      });
+    };
+    paintDoubles();
   } catch (err) {
     hint.textContent =
       err.message && /席位/.test(err.message)
@@ -556,9 +936,10 @@ async function renderTournament(params) {
   }
   app.innerHTML = shell(`<div class="panel"><p class="muted">加载赛事与选人榜…</p></div>`, '/');
   try {
-    const [tourRes, boardRes] = await Promise.all([
+    const [tourRes, boardRes, liveRes] = await Promise.all([
       Api.getTournament(id).catch((err) => ({ ok: false, message: err.message })),
       Api.getTournamentBoard(id, true).catch((err) => ({ ok: false, message: err.message })),
+      Api.getTournamentLive(id).catch((err) => ({ ok: false, message: err.message })),
     ]);
     if (!tourRes.ok && !boardRes.ok) {
       throw new Error(tourRes.message || boardRes.message || '加载失败');
@@ -574,8 +955,23 @@ async function renderTournament(params) {
     // 以接口 canRegister 为准（含同周独站/GS/1000 政策关闭）；勿用 status===open 绕过
     const canRegister = tourRes.ok && !entry && t.canRegister === true;
     const boardPublished = boardData.boardPublished !== false;
-    const rawBoard = boardPublished ? boardData.board || boardData.rows || [] : [];
+    const rawBoard = boardPublished
+      ? (boardData.board || boardData.rows || []).filter(
+          (r) => String(r.status || '').toLowerCase() !== 'withdrawn',
+        )
+      : [];
     const rows = rawBoard.map(formatBoardRow);
+    const liveData = liveRes.ok ? liveRes.data || {} : {};
+    const drawMatches = (liveData.matches && liveData.matches.length
+      ? liveData.matches
+      : boardData.matches) || [];
+    const drawRound =
+      liveData.currentDay?.dayLabel ||
+      liveData.currentDay?.roundLabel ||
+      drawMatches[0]?.dayLabel ||
+      drawMatches[0]?.roundHint ||
+      '';
+    const canPick = !!(entry && entry.status === 'alive' && entry.canPick !== false);
     const entryTotal = boardPublished
       ? boardData.entryTotal ?? rows.length
       : 0;
@@ -649,7 +1045,14 @@ async function renderTournament(params) {
         ${
           entry
             ? `<p>${esc(entrySummaryZh(entry, { openPlay }))}</p>
-               <div class="row" style="margin-top:12px">
+               <div class="row" style="margin-top:12px;flex-wrap:wrap;gap:8px">
+                 ${
+                   canPick
+                     ? `<a class="btn" href="#/pick?entryId=${encodeURIComponent(entry.id || '')}&tournamentId=${encodeURIComponent(id)}">今日选人</a>`
+                     : entry.status === 'alive' && entry.pickBlockedReason
+                       ? `<p class="muted" style="margin:0">${esc(entry.pickBlockedReason)}</p>`
+                       : ''
+                 }
                  <a class="btn ghost" href="#/my-picks?tournamentId=${encodeURIComponent(id)}&entryId=${encodeURIComponent(entry.id || '')}">我的选人记录</a>
                  <button class="btn danger" id="withdraw">退赛</button>
                </div>`
@@ -657,7 +1060,10 @@ async function renderTournament(params) {
               ? `<button class="btn" id="register">报名</button>`
               : openPlay
                 ? `<p>${esc(t.openPlayHint || t.registerBlockedReason || '本站不开放报名，首日选人即参赛')}</p>
-                   <p class="muted" style="margin-top:8px">请在开赛首日进入选人；提交首日主选后即视为正式参赛。</p>`
+                   <div class="row" style="margin-top:12px">
+                     <a class="btn" href="#/pick?tournamentId=${encodeURIComponent(id)}">进入选人</a>
+                   </div>
+                   <p class="muted" style="margin-top:8px">提交首日主选后即视为正式参赛。</p>`
                 : tourRes.ok
                   ? `<p class="muted">${esc(t.registerBlockedReason || '当前不可报名')}</p>`
                   : ''
@@ -667,6 +1073,18 @@ async function renderTournament(params) {
         <h3 style="margin-top:0">使用复活卡</h3>
         <p class="muted" id="revive-hint" style="margin-top:0">加载复活资格…</p>
         <div class="revive-grid" id="revive-cards"></div>
+      </div>
+      <div class="panel">
+        <div class="row" style="justify-content:space-between;margin-bottom:8px">
+          <h3 style="margin:0">签表</h3>
+          <span class="muted">${esc(drawRound)}</span>
+        </div>
+        ${
+          !liveRes.ok && !drawMatches.length
+            ? `<p class="error">${esc(liveRes.message || '签表加载失败')}</p>`
+            : drawBoardHtml(drawMatches, drawRound)
+        }
+        <p class="muted" style="margin:12px 0 0">所有人可查看签表；资格赛选人仅限资格赛选手。</p>
       </div>
       <div class="panel" id="doubles-panel">
         <h3 style="margin-top:0">本站双打</h3>
@@ -1667,7 +2085,7 @@ async function render() {
   if (path === '/login') return renderLogin(params);
   if (path === '/' || path === '/home' || path === '/calendar') return renderCalendar(params);
   if (path === '/tournament') return renderTournament(params);
-  if (path === '/pick') return go('/');
+  if (path === '/pick') return renderPick(params);
   if (path === '/my-picks') return renderMyPicks(params);
   if (path === '/board') return renderBoard(params);
   if (path === '/rank') return renderRank(params);
