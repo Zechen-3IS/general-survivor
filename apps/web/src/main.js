@@ -25,6 +25,16 @@ function go(path) {
   location.hash = path;
 }
 
+function byeRuleHint(t) {
+  if (!t) return '';
+  if (t.playerByesEnabled === false) return '本站全员不轮空';
+  const mainN = Number(t.byeN || 0);
+  const qualN = Number(t.qualByeN || 0);
+  const dblN = Number(t.doublesByeN || 0);
+  if (!mainN && !qualN && !dblN) return '首日轮空人数待签表公布后确定';
+  return `首日轮空：正赛 ${mainN} · 资格赛 ${qualN} · 双打 ${dblN}`;
+}
+
 function matchPickClosed(m) {
   if (!m) return false;
   if (m.pickClosed) return true;
@@ -1647,6 +1657,7 @@ async function renderTournament(params) {
           <p class="muted" style="margin:0 0 8px"><a href="#/">赛历</a> / 赛事</p>
           <h1>${esc(name)}</h1>
           <p class="lead">${esc(tour)} · ${esc(level)}${city ? ` · ${esc(city)}` : ''}</p>
+          <p class="muted" style="margin:6px 0 0">${esc(byeRuleHint(t))}</p>
         </div>
         <div class="row">
           <span class="pill">${esc(t.statusLabel || t.status || tourMeta.status || '')}</span>
