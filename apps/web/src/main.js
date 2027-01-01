@@ -566,17 +566,14 @@ function formatBoardRow(row) {
 }
 
 function normalizeDrawMatch(m) {
-  if (m?.players?.length) return m;
   if (m?.teamA || m?.teamB) {
     return {
       ...m,
       winnerPlayerId: m.winnerTeamId || m.winnerPlayerId || '',
-      players: [
-        { id: m.teamA?.teamId || 'a', name: m.teamA?.label || '—' },
-        { id: m.teamB?.teamId || 'b', name: m.teamB?.label || '—' },
-      ],
+      players: [doublesTeamAsPlayer(m.teamA), doublesTeamAsPlayer(m.teamB)],
     };
   }
+  if (m?.players?.length) return m;
   return {
     ...m,
     players: [
@@ -600,46 +597,85 @@ function playerPhotoSrc(p) {
   return assetUrl(raw);
 }
 
-function drawPlayerHtml(p, { winnerId = '' } = {}) {
+function drawAvatarHtml(p) {
   const name = p?.name || p?.id || '—';
-  const won = !!(winnerId && p?.id === winnerId);
   const photo = playerPhotoSrc(p);
   const initial = String(name).trim().slice(0, 1) || '·';
-  const rank = Number(p?.rank || 0);
-  return `<div class="draw-player${won ? ' is-winner' : ''}">
-    <span class="draw-avatar${photo ? '' : ' is-fallback'}" aria-hidden="true">
+  return `<span class="draw-avatar${photo ? '' : ' is-fallback'}" aria-hidden="true">
       ${
         photo
           ? `<img src="${esc(photo)}" alt="" loading="lazy" onerror="this.remove()" />`
           : ''
       }
       <span class="draw-avatar-fallback">${esc(initial)}</span>
-    </span>
+    </span>`;
+}
+
+function drawPlayerInnerHtml(p, { winnerId = '', pickTag = '' } = {}) {
+  const name = p?.name || p?.id || '—';
+  const rank = Number(p?.rank || 0);
+  return `${drawAvatarHtml(p)}
     <span class="draw-player-name">${esc(name)}</span>
-    ${rank > 0 ? `<span class="draw-player-rank">${esc(rank)}</span>` : ''}
+    ${
+      rank > 0 || pickTag
+        ? `<span class="draw-player-meta">${
+            rank > 0 ? `<span class="draw-player-rank">${esc(rank)}</span>` : ''
+          }${pickTag ? `<span class="pick-tag">${esc(pickTag)}</span>` : ''}</span>`
+        : ''
+    }`;
+}
+
+function drawPlayerHtml(p, { winnerId = '' } = {}) {
+  const won = !!(winnerId && p?.id === winnerId);
+  return `<div class="draw-player${won ? ' is-winner' : ''}">
+    ${drawPlayerInnerHtml(p, { winnerId })}
   </div>`;
 }
 
-function drawMatchHtml(m, index) {
+function pickSideHtml(p, pick) {
+  const id = pick.kind === 'doubles' ? p.teamId || p.id || '' : p.id || '';
+  const disabled = !!pick.disabled;
+  const tag = pick.isMain ? '主选' : pick.isAlt ? '备选' : pick.consumed ? '已耗' : '';
+  const cls = [
+    'draw-player',
+    'pick-side',
+    pick.isMain ? 'is-main' : '',
+    pick.isAlt ? 'is-alt' : '',
+    disabled ? 'is-disabled' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const attr = pick.kind === 'doubles' ? 'data-team' : 'data-player';
+  return `<button type="button" class="${cls}" data-match="${esc(pick.matchId)}" ${attr}="${esc(id)}" ${disabled ? 'disabled' : ''}>
+    ${drawPlayerInnerHtml(p, { pickTag: tag })}
+  </button>`;
+}
+
+function drawMatchHtml(m, index, pickState) {
   const sides = m.players || [];
   const live = m.status === 'in_progress';
   const done = m.status === 'finished';
-  const st = live || done ? MATCH_STATUS_ZH[m.status] || m.statusText || '' : '';
-  const winnerId = m.winnerPlayerId || '';
+  const closed = !!pickState && matchPickClosed(m);
+  const st = live || done ? MATCH_STATUS_ZH[m.status] || m.statusText || '' : closed ? '不可再选' : '';
+  const winnerId = m.winnerPlayerId || m.winnerTeamId || '';
   const meta = [st, m.court, m.startAtLocal].filter(Boolean);
-  return `<article class="draw-match${live ? ' is-live' : ''}${done ? ' is-done' : ''}">
+  return `<article class="draw-match${live ? ' is-live' : ''}${done ? ' is-done' : ''}${closed ? ' is-closed' : ''}">
     <header class="draw-match-meta">
       <span class="draw-match-no">${esc(index)}</span>
       ${meta.length ? `<span class="draw-match-info">${esc(meta.join(' · '))}</span>` : '<span></span>'}
       ${m.scoreText ? `<span class="draw-match-score">${esc(m.scoreText)}</span>` : ''}
     </header>
     <div class="draw-match-players">
-      ${sides.map((p) => drawPlayerHtml(p, { winnerId })).join('')}
+      ${sides
+        .map((p) =>
+          pickState ? pickSideHtml(p, pickState(m, p)) : drawPlayerHtml(p, { winnerId }),
+        )
+        .join('')}
     </div>
   </article>`;
 }
 
-function drawBoardHtml(matches, roundLabel) {
+function drawBoardHtml(matches, roundLabel, pickState) {
   const list = (matches || []).map(normalizeDrawMatch);
   if (!list.length) return '<p class="muted" style="margin:0">签表尚未公布。</p>';
   const tree = groupDrawTree(list, roundLabel || '本轮');
@@ -656,7 +692,7 @@ function drawBoardHtml(matches, roundLabel) {
             const cards = (q.matches || [])
               .map((m) => {
                 seq += 1;
-                return drawMatchHtml(m, seq);
+                return drawMatchHtml(m, seq, pickState);
               })
               .join('');
             const paired = (q.matches || []).length > 1;
@@ -676,6 +712,27 @@ function drawBoardHtml(matches, roundLabel) {
       )
       .join('')}
   </div>`;
+}
+
+function inferDrawRound(matches, fallback) {
+  const labeled = String(matches?.[0]?.roundLabel || fallback || '').trim();
+  if (labeled && !/^第\s*\d+\s*日$/.test(labeled)) return labeled;
+  const byCount = { 1: 'F', 2: 'SF', 4: 'QF', 8: 'R16', 16: 'R32', 32: 'R64', 64: 'R128' };
+  return byCount[(matches || []).length] || labeled || '本轮';
+}
+
+function doublesTeamAsPlayer(side) {
+  const p1 = side?.player1 || {};
+  const p2 = side?.player2 || {};
+  const id = side?.teamId || p1.id || '';
+  return {
+    id,
+    teamId: side?.teamId || id,
+    name: teamLabel(side),
+    rank: Number(p1.rank || 0),
+    photoUrl: p1.photoUrl || p1.photo || (p1.id ? `/static/players/${p1.id}.png` : ''),
+    partner: p2.id || p2.name ? { id: p2.id || '', name: p2.name || '' } : null,
+  };
 }
 
 function boardListHtml(rows) {
@@ -814,37 +871,20 @@ async function renderPick(params) {
       const altLabel = altPlayerId
         ? findName(altMatchId, altPlayerId)
         : '未选（可选）';
-      const matchHtml =
-        matches
-          .map((m) => {
-            const sides = m.players || [];
-            const st = MATCH_STATUS_ZH[m.status] || m.status || '';
-            return `<div class="pick-match">
-              <div class="pick-match__meta muted">${esc(st)}${m.court ? ` · ${esc(m.court)}` : ''}${m.scoreText ? ` · ${esc(m.scoreText)}` : ''}</div>
-              <div class="pick-sides">
-                ${sides
-                  .map((p) => {
-                    const tid = p.id || '';
-                    const disabled = !canPick || consumed.has(tid) || locked || matchPickClosed(m);
-                    const isMain = mainPlayerId === tid && mainMatchId === m.id;
-                    const isAlt = altPlayerId === tid && altMatchId === m.id;
-                    const cls = [
-                      'pick-side',
-                      isMain ? 'is-main' : '',
-                      isAlt ? 'is-alt' : '',
-                      disabled ? 'is-disabled' : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' ');
-                    return `<button type="button" class="${cls}" data-match="${esc(m.id)}" data-player="${esc(tid)}" ${disabled ? 'disabled' : ''}>
-                      ${esc(playerLabel(p))}${consumed.has(tid) ? '（已耗）' : ''}${isMain ? ' · 主选' : ''}${isAlt ? ' · 备选' : ''}
-                    </button>`;
-                  })
-                  .join('')}
-              </div>
-            </div>`;
+      const pickRound = md.roundLabel || dayLabel || '本轮';
+      const matchHtml = matches.length
+        ? drawBoardHtml(matches, pickRound, (m, p) => {
+            const tid = p.id || '';
+            return {
+              kind: 'singles',
+              matchId: m.id,
+              disabled: !canPick || consumed.has(tid) || locked || matchPickClosed(m),
+              isMain: mainPlayerId === tid && mainMatchId === m.id,
+              isAlt: altPlayerId === tid && altMatchId === m.id,
+              consumed: consumed.has(tid),
+            };
           })
-          .join('') || `<p class="muted">${esc(pickBlocked || '暂无当日场次。')}</p>`;
+        : `<p class="muted">${esc(pickBlocked || '暂无当日场次。')}</p>`;
 
       app.innerHTML = shell(
         `
@@ -886,7 +926,16 @@ async function renderPick(params) {
                 : ''
             }
           </div>
-          <div id="pick-matches">${matchHtml}</div>
+          <div class="draw-panel pick-draw" id="pick-matches">
+            <div class="draw-panel-head">
+              <div>
+                <h3>单打签表</h3>
+                <p class="muted">${matches.length ? `${esc(matches.length)} 场 · ` : ''}点球员设主选或备选</p>
+              </div>
+              ${pickRound ? `<span class="draw-round-pill">${esc(pickRound)}</span>` : ''}
+            </div>
+            ${matchHtml}
+          </div>
           ${
             !canPick
               ? ''
@@ -1192,37 +1241,20 @@ async function renderDoublesPick(params) {
           return `<option value="${esc(uid)}"${partnerChoice === uid ? ' selected' : ''}>${esc(p.nickname)}</option>`;
         }),
       ];
-      const matchHtml =
-        matches
-          .map((m) => {
-            const sides = [m.teamA, m.teamB].filter(Boolean);
-            const st = MATCH_STATUS_ZH[m.status] || m.statusText || m.status || '';
-            return `<div class="pick-match">
-              <div class="pick-match__meta muted">${esc(st)}${m.court ? ` · ${esc(m.court)}` : ''}${m.scoreText ? ` · ${esc(m.scoreText)}` : ''}</div>
-              <div class="pick-sides">
-                ${sides
-                  .map((side) => {
-                    const tid = side.teamId || '';
-                    const disabled = !canPick || consumed.has(tid) || locked || matchPickClosed(m);
-                    const isMain = selected && selected.matchId === m.id && selected.teamId === tid;
-                    const isAlt = altSelected && altSelected.matchId === m.id && altSelected.teamId === tid;
-                    const cls = [
-                      'pick-side',
-                      isMain ? 'is-main' : '',
-                      isAlt ? 'is-alt' : '',
-                      disabled ? 'is-disabled' : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' ');
-                    return `<button type="button" class="${cls}" data-match="${esc(m.id)}" data-team="${esc(tid)}" ${disabled ? 'disabled' : ''}>
-                      ${esc(teamLabel(side))}${consumed.has(tid) ? '（已耗）' : ''}${isMain ? ' · 主选' : ''}${isAlt ? ' · 备选' : ''}
-                    </button>`;
-                  })
-                  .join('')}
-              </div>
-            </div>`;
+      const pickRound = inferDrawRound(matches, d.roundLabel || '');
+      const matchHtml = matches.length
+        ? drawBoardHtml(matches, pickRound, (m, p) => {
+            const tid = p.teamId || p.id || '';
+            return {
+              kind: 'doubles',
+              matchId: m.id,
+              disabled: !canPick || consumed.has(tid) || locked || matchPickClosed(m),
+              isMain: !!(selected && selected.matchId === m.id && selected.teamId === tid),
+              isAlt: !!(altSelected && altSelected.matchId === m.id && altSelected.teamId === tid),
+              consumed: consumed.has(tid),
+            };
           })
-          .join('') || `<p class="muted">正赛签表公布后开放双打选人。</p>`;
+        : `<p class="muted">正赛签表公布后开放双打选人。</p>`;
 
       app.innerHTML = shell(
         `
@@ -1275,7 +1307,16 @@ async function renderDoublesPick(params) {
                 : ''
             }
           </div>
-          <div id="d-matches">${matchHtml}</div>
+          <div class="draw-panel pick-draw" id="d-matches">
+            <div class="draw-panel-head">
+              <div>
+                <h3>双打签表</h3>
+                <p class="muted">${matches.length ? `${esc(matches.length)} 场 · ` : ''}点组合设主选或备选</p>
+              </div>
+              ${matches.length ? `<span class="draw-round-pill">${esc(pickRound)}</span>` : ''}
+            </div>
+            ${matchHtml}
+          </div>
           ${
             !canPick
               ? ''

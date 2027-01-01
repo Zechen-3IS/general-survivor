@@ -958,36 +958,45 @@ button {
   background: var(--brand-soft);
 }
 
-.pick-match {
-  padding: 12px 0;
+.pick-draw {
+  margin-top: 16px;
+  padding-top: 16px;
   border-top: 1px solid var(--line-soft);
 }
 
-.pick-sides {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 8px;
+button.draw-player.pick-side {
+  appearance: none;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
-.pick-side {
-  appearance: none;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  border-radius: 8px;
-  padding: 10px 12px;
-  text-align: left;
-  min-width: 140px;
+button.draw-player.pick-side:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+button.draw-player.pick-side:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
 }
 
 .pick-side.is-main {
-  border-color: var(--brand);
   background: var(--brand-soft);
 }
 
+.pick-side.is-main .draw-player-name {
+  font-weight: 700;
+}
+
 .pick-side.is-alt {
-  border-color: var(--warn);
   background: #fff7ea;
+}
+
+.pick-side.is-alt .draw-player-name {
+  font-weight: 700;
 }
 
 .pick-side.is-disabled,
@@ -996,8 +1005,23 @@ button {
   cursor: not-allowed;
 }
 
-.d-pick-team.is-alt {
-  border-color: var(--warn);
+.pick-tag {
+  color: var(--brand);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.pick-side.is-alt .pick-tag {
+  color: var(--warn);
+}
+
+.pick-side.is-disabled .pick-tag {
+  color: var(--muted);
+}
+
+.draw-match.is-closed {
+  opacity: 0.78;
 }
 
 .draw-panel {
@@ -1061,7 +1085,7 @@ button {
 
 .draw-pair {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 54px;
+  grid-template-columns: minmax(0, 1fr) 62px;
   align-items: stretch;
 }
 
@@ -1111,6 +1135,7 @@ button {
   font-size: 0.72rem;
   font-weight: 800;
   letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 
 .draw-match {
@@ -1259,6 +1284,12 @@ button {
   font-weight: 550;
 }
 
+.draw-player-meta {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
 .draw-player-rank {
   color: var(--muted);
   font-size: 0.72rem;
@@ -1295,6 +1326,6 @@ button {
   }
 
   .draw-pair {
-    grid-template-columns: minmax(0, 1fr) 46px;
+    grid-template-columns: minmax(0, 1fr) 52px;
   }
 }
