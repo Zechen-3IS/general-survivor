@@ -34,6 +34,76 @@ function matchPickClosed(m) {
   return false;
 }
 
+function matchIsQualifying(m) {
+  const hint = String(m?.startHint || m?.roundHint || '').trim();
+  if (hint.startsWith('资格赛') || /^Q([1-4]|UAL)/i.test(hint)) return true;
+  return /-(QS|PS)-/i.test(String(m?.id || ''));
+}
+
+function formatCnDateLabel(raw) {
+  const text = String(raw || '').trim();
+  const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) return `${Number(iso[2])}月${Number(iso[3])}日`;
+  const md = text.match(/^(\d{1,2})\/(\d{1,2})/);
+  if (md) return `${Number(md[1])}月${Number(md[2])}日`;
+  return text;
+}
+
+function formatMatchWhen(m) {
+  const local = String(m?.startAtLocal || '').trim();
+  const hit = local.match(/^(\d{1,2})\/(\d{1,2})(?:\s+(\d{1,2}:\d{2}))?/);
+  if (hit) return `${Number(hit[1])}月${Number(hit[2])}日${hit[3] ? ` ${hit[3]}` : ''}`;
+  return local;
+}
+
+function dateLabelFromMatches(matches, fallback) {
+  const labels = [
+    ...new Set(
+      (matches || [])
+        .map((m) => formatCnDateLabel(m.startAtLocal || ''))
+        .filter(Boolean),
+    ),
+  ];
+  if (labels.length === 1) return labels[0];
+  if (labels.length === 2) return `${labels[0]}、${labels[1]}`;
+  if (labels.length > 2) return `${labels[0]}–${labels[labels.length - 1]}`;
+  return formatCnDateLabel(fallback || '');
+}
+
+function inferQualRound(matches, fallback) {
+  const labeled = String(fallback || '').trim().toUpperCase();
+  if (/^Q[1-4]$/.test(labeled)) return labeled;
+  const hint = String(matches?.[0]?.startHint || matches?.[0]?.roundLabel || '');
+  if (/第二轮|Q2/i.test(hint)) return 'Q2';
+  if (/第三轮|Q3/i.test(hint)) return 'Q3';
+  if (/第四轮|Q4/i.test(hint)) return 'Q4';
+  if (/第一轮|Q1/i.test(hint) || matches?.some(matchIsQualifying)) return 'Q1';
+  return labeled;
+}
+
+function pickBoardMeta(md, matches) {
+  const list = matches || [];
+  const isQual =
+    md?.isQualifying === true || (list.length > 0 && list.every(matchIsQualifying));
+  const drawLabel = md?.drawLabel || (isQual ? '资格赛' : '正赛');
+  const round = isQual ? inferQualRound(list, md?.roundLabel) : md?.roundLabel || '';
+  const dateLabel = md?.dateLabel || dateLabelFromMatches(list, md?.localDate);
+  const dayLabel = isQual
+    ? `${drawLabel}${round || ''}`
+    : md?.dayLabel && !/^D\d+$/.test(String(md.dayLabel))
+      ? md.dayLabel
+      : drawLabel;
+  return {
+    isQual,
+    drawLabel,
+    round,
+    dateLabel,
+    dayLabel,
+    boardTitle: `${drawLabel}签表`,
+    lead: ['单打', drawLabel, round, dateLabel].filter(Boolean).join(' · '),
+  };
+}
+
 let pickRefreshTimer = null;
 function stopPickRefresh() {
   if (pickRefreshTimer) {
@@ -658,7 +728,7 @@ function drawMatchHtml(m, index, pickState) {
   const closed = !!pickState && matchPickClosed(m);
   const st = live || done ? MATCH_STATUS_ZH[m.status] || m.statusText || '' : closed ? '不可再选' : '';
   const winnerId = m.winnerPlayerId || m.winnerTeamId || '';
-  const meta = [st, m.court, m.startAtLocal].filter(Boolean);
+  const meta = [st, m.court, formatMatchWhen(m)].filter(Boolean);
   return `<article class="draw-match${live ? ' is-live' : ''}${done ? ' is-done' : ''}${closed ? ' is-closed' : ''}">
     <header class="draw-match-meta">
       <span class="draw-match-no">${esc(index)}</span>
@@ -813,7 +883,8 @@ async function renderPick(params) {
     const canPick = d.canPick !== false && entry.canPick !== false;
     const pickBlocked = d.pickBlockedReason || entry.pickBlockedReason || '';
     const tourName = entry.tournamentName || md.tournamentName || '今日选人';
-    const dayLabel = md.dayLabel || (md.dayIndex ? `第 ${md.dayIndex} 日` : '');
+    const pickMeta = pickBoardMeta(md, matches);
+    const dayLabel = pickMeta.dayLabel || md.dayLabel || (md.dayIndex ? `第 ${md.dayIndex} 日` : '');
     const byeHint =
       (entry.hasDay1Bye || entry.hasByeDay1) && !cur.main
         ? `<p class="muted">你获本签表首日轮空，无需选人；若仍提交选人则按选人结算。</p>`
@@ -871,7 +942,7 @@ async function renderPick(params) {
       const altLabel = altPlayerId
         ? findName(altMatchId, altPlayerId)
         : '未选（可选）';
-      const pickRound = md.roundLabel || dayLabel || '本轮';
+      const pickRound = pickMeta.round || md.roundLabel || dayLabel || '本轮';
       const matchHtml = matches.length
         ? drawBoardHtml(matches, pickRound, (m, p) => {
             const tid = p.id || '';
@@ -892,7 +963,7 @@ async function renderPick(params) {
           <div>
             <p class="muted" style="margin:0 0 8px"><a href="#/tournament?id=${encodeURIComponent(entry.tournamentId || tournamentId)}">返回赛事</a></p>
             <h1>${esc(tourName)}</h1>
-            <p class="lead">单打 · ${esc(dayLabel)}${md.roundLabel ? ` · ${esc(md.roundLabel)}` : ''}${locked ? ' · 已锁选' : ''}</p>
+            <p class="lead">${esc(pickMeta.lead)}${locked ? ' · 已锁选' : ''}</p>
           </div>
         </div>
         <div class="track-switch">
@@ -929,10 +1000,24 @@ async function renderPick(params) {
           <div class="draw-panel pick-draw" id="pick-matches">
             <div class="draw-panel-head">
               <div>
-                <h3>单打签表</h3>
-                <p class="muted">${matches.length ? `${esc(matches.length)} 场 · ` : ''}点球员设主选或备选</p>
+                <h3>${esc(pickMeta.boardTitle)}</h3>
+                <p class="muted">${
+                  [
+                    pickMeta.dateLabel,
+                    matches.length ? `${matches.length} 场` : '',
+                    canPick ? '点球员设主选或备选' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                }</p>
               </div>
-              ${pickRound ? `<span class="draw-round-pill">${esc(pickRound)}</span>` : ''}
+              ${
+                pickMeta.round || pickMeta.drawLabel
+                  ? `<span class="draw-round-pill">${esc(
+                      [pickMeta.drawLabel, pickMeta.round].filter(Boolean).join(' '),
+                    )}</span>`
+                  : ''
+              }
             </div>
             ${matchHtml}
           </div>
@@ -1262,7 +1347,11 @@ async function renderDoublesPick(params) {
           <div>
             <p class="muted" style="margin:0 0 8px"><a href="#/tournament?id=${encodeURIComponent(tournamentId)}&track=doubles">返回赛事</a></p>
             <h1>${esc(tourName)}</h1>
-            <p class="lead">双打 · 第 ${esc(d.dayIndex || 1)} 日 · ${esc(doublesStatusZh(d))}${locked ? ' · 已锁选' : ''}</p>
+            <p class="lead">双打 · 正赛${
+              dateLabelFromMatches(matches, d.localDate)
+                ? ` · ${esc(dateLabelFromMatches(matches, d.localDate))}`
+                : ` · 第 ${esc(d.dayIndex || 1)} 日`
+            } · ${esc(doublesStatusZh(d))}${locked ? ' · 已锁选' : ''}</p>
           </div>
         </div>
         <div class="track-switch">
@@ -1310,8 +1399,16 @@ async function renderDoublesPick(params) {
           <div class="draw-panel pick-draw" id="d-matches">
             <div class="draw-panel-head">
               <div>
-                <h3>双打签表</h3>
-                <p class="muted">${matches.length ? `${esc(matches.length)} 场 · ` : ''}点组合设主选或备选</p>
+                <h3>正赛双打签表</h3>
+                <p class="muted">${
+                  [
+                    dateLabelFromMatches(matches, d.localDate),
+                    matches.length ? `${matches.length} 场` : '',
+                    '点组合设主选或备选',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                }</p>
               </div>
               ${matches.length ? `<span class="draw-round-pill">${esc(pickRound)}</span>` : ''}
             </div>
