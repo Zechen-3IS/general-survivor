@@ -518,10 +518,10 @@ function formatBoardRow(row) {
     let mark = '—';
     let markClass = 'mark-empty';
     if (outcome === 'survived') {
-      mark = '幸存';
+      mark = result.points != null ? `幸存 ${result.points}分` : '幸存';
       markClass = 'mark-ok';
     } else if (outcome === 'eliminated') {
-      mark = '出局';
+      mark = result.points != null ? `出局 ${result.points}分` : '出局';
       markClass = 'mark-out';
     } else if (name) {
       mark = '未结算';
@@ -534,6 +534,7 @@ function formatBoardRow(row) {
       markClass,
       hasPick: !!name,
       outcome,
+      points: result && result.points != null ? result.points : null,
     };
   });
   const pickTrail = timeline.filter((c) => c.outcome || c.hasPick);
@@ -558,7 +559,7 @@ function formatBoardRow(row) {
     trailText: pickTrail
       .map(
         (c) =>
-          `${c.dayLabel} ${c.playerName}${c.outcome === 'eliminated' ? '✗' : c.outcome === 'survived' ? '✓' : ''}`,
+          `${c.dayLabel} ${c.playerName}${c.outcome === 'eliminated' ? '✗' : c.outcome === 'survived' ? '✓' : ''}${c.points != null && (c.outcome === 'survived' || c.outcome === 'eliminated') ? ` ${c.points}分` : ''}`,
       )
       .join(' → '),
   };
@@ -1675,7 +1676,7 @@ async function renderMyPicks(params) {
                     return `
             <div class="card">
               <div class="title">第 ${esc(d.dayIndex || d.day || d.t)} 日 · ${esc(d.dayLabel || d.roundLabel || '')}
-                ${result.outcome ? ` · ${esc(result.outcome)}` : ''}</div>
+                ${result.outcome === 'survived' ? ' · 幸存' : result.outcome === 'eliminated' ? ' · 出局' : result.outcome === 'withdrawn' ? ' · 退赛' : result.outcome ? ` · ${esc(result.outcome)}` : ''}</div>
               <div class="meta">主选 ${esc(pick.playerName || result.playerName || '—')}
                 ${result.points != null ? ` · ${esc(result.points)} 分` : ''}</div>
             </div>`;
