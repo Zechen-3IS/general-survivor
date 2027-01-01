@@ -1856,10 +1856,22 @@ async function renderBoard(params) {
   go(`/tournament?id=${encodeURIComponent(id)}`);
 }
 
+function rankGenderLabel(tour) {
+  return String(tour || 'ATP').toUpperCase() === 'WTA' ? '女子' : '男子';
+}
+
+function formatPrize(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '—';
+  return Number.isInteger(n) ? String(n) : n.toFixed(1);
+}
+
 /* ---------- Rank ---------- */
 async function renderRank(params) {
   if (!requireAuth('/rank')) return;
   const tour = (params.tour || 'ATP').toUpperCase();
+  const gender = rankGenderLabel(tour);
+  const board = (params.board || 'points').toLowerCase() === 'prize' ? 'prize' : 'points';
   const disc = (params.disc || 'singles').toLowerCase();
   const mode = (params.mode || 'world').toLowerCase();
   app.innerHTML = shell(`<div class="panel"><p class="muted">加载排名…</p></div>`, '/rank');
@@ -1867,7 +1879,12 @@ async function renderRank(params) {
     let rows = [];
     let lead = '';
     const dmode = (params.dmode || 'individual').toLowerCase();
-    if (disc === 'doubles') {
+    if (board === 'prize') {
+      const res = await Api.getPrizeRank(tour);
+      const data = res.data || {};
+      rows = data.rows || [];
+      lead = `${gender} · ${tour} · 奖金`;
+    } else if (disc === 'doubles') {
       if (dmode === 'team') {
         const res = await Api.getDoublesTeamRank(tour);
         const data = res.data || {};
@@ -1876,7 +1893,7 @@ async function renderRank(params) {
           nickname: `${r.nicknameA} / ${r.nicknameB}`,
           points: r.total,
         }));
-        lead = `${tour} · 双打组合榜（最好 ${tour === 'ATP' ? 19 : 12} 站）`;
+        lead = `${gender} · ${tour} · 双打组合榜（最好 ${tour === 'ATP' ? 19 : 12} 站）`;
       } else {
         const res = await Api.getDoublesIndividualRank(tour);
         const data = res.data || {};
@@ -1886,14 +1903,15 @@ async function renderRank(params) {
           nickname: r.nickname,
           points: r.total,
         }));
-        lead = `${tour} · 双打个人榜（最好 ${tour === 'ATP' ? 18 : 12} 站）`;
+        lead = `${gender} · ${tour} · 双打个人榜（最好 ${tour === 'ATP' ? 18 : 12} 站）`;
       }
     } else {
       const res = await Api.getSeasonRank(tour, mode);
       const data = res.data || {};
       rows = data.rows || data.ranking || data.users || [];
-      lead = `${tour} · ${mode === 'champion' ? '冠军积分' : '世界积分'}`;
+      lead = `${gender} · ${tour} · ${mode === 'champion' ? '冠军积分' : '世界积分'}`;
     }
+    const scoreHead = board === 'prize' ? '奖金' : '积分';
     app.innerHTML = shell(
       `
       <div class="page-head">
@@ -1902,30 +1920,40 @@ async function renderRank(params) {
           <p class="lead">${esc(lead)}</p>
         </div>
         <div class="row">
-          <div class="seg" id="disc-seg">
-            <button type="button" data-disc="singles" class="${disc === 'singles' ? 'active' : ''}">单打</button>
-            <button type="button" data-disc="doubles" class="${disc === 'doubles' ? 'active' : ''}">双打</button>
-          </div>
           <div class="seg" id="tour-seg">
-            <button type="button" data-tour="ATP" class="${tour === 'ATP' ? 'active' : ''}">ATP</button>
-            <button type="button" data-tour="WTA" class="${tour === 'WTA' ? 'active' : ''}">WTA</button>
+            <button type="button" data-tour="ATP" class="${tour === 'ATP' ? 'active' : ''}">男子</button>
+            <button type="button" data-tour="WTA" class="${tour === 'WTA' ? 'active' : ''}">女子</button>
+          </div>
+          <div class="seg" id="board-seg">
+            <button type="button" data-board="points" class="${board === 'points' ? 'active' : ''}">积分</button>
+            <button type="button" data-board="prize" class="${board === 'prize' ? 'active' : ''}">奖金</button>
           </div>
           ${
-            disc === 'singles'
+            board === 'points'
+              ? `<div class="seg" id="disc-seg">
+            <button type="button" data-disc="singles" class="${disc === 'singles' ? 'active' : ''}">单打</button>
+            <button type="button" data-disc="doubles" class="${disc === 'doubles' ? 'active' : ''}">双打</button>
+          </div>`
+              : ''
+          }
+          ${
+            board === 'points' && disc === 'singles'
               ? `<div class="seg" id="mode-seg">
             <button type="button" data-mode="world" class="${mode === 'world' ? 'active' : ''}">世界</button>
             <button type="button" data-mode="champion" class="${mode === 'champion' ? 'active' : ''}">冠军</button>
           </div>`
-              : `<div class="seg" id="dmode-seg">
+              : board === 'points'
+                ? `<div class="seg" id="dmode-seg">
             <button type="button" data-dmode="individual" class="${dmode === 'individual' ? 'active' : ''}">个人</button>
             <button type="button" data-dmode="team" class="${dmode === 'team' ? 'active' : ''}">组合</button>
           </div>`
+                : ''
           }
         </div>
       </div>
       <div class="panel">
         <table class="table">
-          <thead><tr><th>#</th><th>玩家</th><th>积分</th></tr></thead>
+          <thead><tr><th>#</th><th>玩家</th><th>${scoreHead}</th></tr></thead>
           <tbody>
             ${
               rows
@@ -1934,38 +1962,58 @@ async function renderRank(params) {
               <tr>
                 <td>${esc(r.rank || i + 1)}</td>
                 <td>${
-                  disc === 'doubles'
+                  board === 'points' && disc === 'doubles'
                     ? esc(r.nickname || r.name)
                     : `<a href="#/rank-detail?userId=${encodeURIComponent(r.userId || r.id)}&tour=${tour}&mode=${mode}">${esc(r.nickname || r.name)}</a>`
                 }</td>
-                <td>${esc(r.points ?? r.total ?? '—')}</td>
+                <td>${
+                  board === 'prize'
+                    ? esc(formatPrize(r.prize))
+                    : esc(r.points ?? r.total ?? '—')
+                }</td>
               </tr>`,
                 )
                 .join('') || '<tr><td colspan="3">暂无排名</td></tr>'
             }
           </tbody>
         </table>
+        ${
+          board === 'prize'
+            ? `<p class="lead" style="margin:12px 0 0">累计本线单打与双打已获奖金；与钱包余额无关。</p>`
+            : ''
+        }
       </div>`,
       '/rank',
     );
+    const rankQs = (extra = {}) => {
+      const q = new URLSearchParams({
+        tour: extra.tour || tour,
+        board: extra.board || board,
+        disc: extra.disc || disc,
+        mode: extra.mode || mode,
+        dmode: extra.dmode || dmode,
+      });
+      return `/rank?${q.toString()}`;
+    };
+    document.getElementById('board-seg')?.querySelectorAll('button').forEach((b) => {
+      b.addEventListener('click', () => go(rankQs({ board: b.getAttribute('data-board') })));
+    });
     document.getElementById('disc-seg')?.querySelectorAll('button').forEach((b) => {
       b.addEventListener('click', () =>
-        go(`/rank?tour=${tour}&disc=${b.getAttribute('data-disc')}&mode=${mode}&dmode=${dmode}`),
+        go(rankQs({ disc: b.getAttribute('data-disc'), board: 'points' })),
       );
     });
     document.getElementById('tour-seg')?.querySelectorAll('button').forEach((b) => {
-      b.addEventListener('click', () =>
-        go(`/rank?tour=${b.getAttribute('data-tour')}&disc=${disc}&mode=${mode}&dmode=${dmode}`),
-      );
+      b.addEventListener('click', () => go(rankQs({ tour: b.getAttribute('data-tour') })));
     });
     document.getElementById('mode-seg')?.querySelectorAll('button').forEach((b) => {
       b.addEventListener('click', () =>
-        go(`/rank?tour=${tour}&disc=${disc}&mode=${b.getAttribute('data-mode')}`),
+        go(rankQs({ mode: b.getAttribute('data-mode'), disc: 'singles', board: 'points' })),
       );
     });
     document.getElementById('dmode-seg')?.querySelectorAll('button').forEach((b) => {
       b.addEventListener('click', () =>
-        go(`/rank?tour=${tour}&disc=doubles&dmode=${b.getAttribute('data-dmode')}`),
+        go(rankQs({ dmode: b.getAttribute('data-dmode'), disc: 'doubles', board: 'points' })),
       );
     });
   } catch (err) {
@@ -1991,7 +2039,7 @@ async function renderRankDetail(params) {
       `
       <div class="panel">
         <h2>${esc(data.nickname || '玩家明细')}</h2>
-        <p class="lead">${tour} · ${mode === 'champion' ? '冠军积分' : '世界积分'} · 总分 ${esc(data.points ?? data.total ?? '—')}</p>
+        <p class="lead">${rankGenderLabel(tour)} · ${tour} · ${mode === 'champion' ? '冠军积分' : '世界积分'} · 总分 ${esc(data.points ?? data.total ?? '—')}</p>
         <h3>计入</h3>
         <div class="card-list">
           ${

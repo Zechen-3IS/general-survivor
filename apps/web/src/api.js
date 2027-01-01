@@ -297,6 +297,10 @@ export const Api = {
     const m = encodeURIComponent((mode || 'world').toLowerCase());
     return withAuth(() => request(`/rankings/season?tour=${t}&mode=${m}`));
   },
+  getPrizeRank(tour) {
+    const t = encodeURIComponent((tour || 'ATP').toUpperCase());
+    return withAuth(() => request(`/rankings/prizes?tour=${t}`));
+  },
   getSeasonUserDetail(userId, tour, mode) {
     const t = encodeURIComponent((tour || 'ATP').toUpperCase());
     const m = encodeURIComponent((mode || 'world').toLowerCase());
