@@ -545,6 +545,8 @@ function formatBoardRow(row) {
   } else if (row.status === 'alive') {
     const last = pickTrail[pickTrail.length - 1];
     summary = last ? `坚持到 ${last.dayLabel}` : '仍在赛';
+  } else if (String(row.status || '').toLowerCase() === 'withdrawn') {
+    summary = '已退赛';
   } else {
     summary = entryStatusZh(row.status);
   }
@@ -1404,11 +1406,7 @@ async function renderTournament(params) {
     // 以接口 canRegister 为准（含同周独站/GS/1000 政策关闭）；勿用 status===open 绕过
     const canRegister = tourRes.ok && !entry && t.canRegister === true;
     const boardPublished = boardData.boardPublished !== false;
-    const rawBoard = boardPublished
-      ? (boardData.board || boardData.rows || []).filter(
-          (r) => String(r.status || '').toLowerCase() !== 'withdrawn',
-        )
-      : [];
+    const rawBoard = boardPublished ? boardData.board || boardData.rows || [] : [];
     const rows = rawBoard.map(formatBoardRow);
     const liveData = liveRes.ok ? liveRes.data || {} : {};
     const isRealDrawMatch = (m) => {
