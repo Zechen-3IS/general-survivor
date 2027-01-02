@@ -1595,7 +1595,7 @@ function doublesStatusZh(d) {
   if (st === 'paired') return '已配对';
   if (st === 'pending_pair') {
     return Number(d.currentPick?.partnerUserId) === Number(d.randomPartnerId ?? -1)
-      ? '等待随机匹配'
+      ? '等待随机匹配（首日结束后配对）'
       : '待队友互选';
   }
   if (st === 'failed_pair') return '配对失败';
@@ -1806,7 +1806,7 @@ async function renderDoublesPick(params) {
                  <label class="partner-field">队友
                    <select id="d-partner">${partnerOpts.join('')}</select>
                  </label>
-                 <p class="muted">须同时选定队友（或随机匹配）与本段主选组合。</p>`
+                 <p class="muted">须同时选定队友（或随机匹配）与本段主选组合。随机匹配在本站双打首日比赛全部结束后配对。</p>`
               : d.partnerNickname
                 ? `<p>队友 ${esc(d.partnerNickname)}</p>`
                 : ''
