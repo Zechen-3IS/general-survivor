@@ -175,6 +175,11 @@ export const Api = {
       request(`/tournaments/${encodeURIComponent(tournamentId)}/live`),
     );
   },
+  getTournamentSchedule(tournamentId) {
+    return withAuth(() =>
+      request(`/tournaments/${encodeURIComponent(tournamentId)}/schedule`),
+    );
+  },
   submitPick(payload) {
     return withAuth(() =>
       request('/entries/me/active/pick', { method: 'PUT', body: payload }),

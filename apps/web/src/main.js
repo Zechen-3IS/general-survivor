@@ -1049,7 +1049,12 @@ function boardListHtml(rows) {
 
 /* ---------- Date pick hub ---------- */
 function pickBoardHtml(b) {
-  const track = b.kind === 'doubles' ? '双打' : b.draw === 'qual' ? '资格赛' : '正赛';
+  const track =
+    b.kind === 'doubles'
+      ? '双打'
+      : b.draw === 'qual' || /资格赛/.test(String(b.segmentLabel || b.dayLabel || ''))
+        ? '资格赛'
+        : '正赛';
   const matches = b.matches || [];
   const round = b.segmentLabel || b.dayLabel || track;
   const boardHtml = matches.length
@@ -1135,18 +1140,33 @@ async function renderPickDay(params = {}) {
       .filter((d) => (d.boards || []).length);
     const track = trackOf(params);
     if (!allDates.length) {
+      const schedRes = await Api.getTournamentSchedule(tournamentId).catch(() => ({ ok: false, data: {} }));
+      if (schedRes.ok) {
+        for (const day of schedRes.data?.dates || []) {
+          const boards = (day.boards || []).filter(
+            (b) => String(b.tournamentId || '') === String(tournamentId),
+          );
+          if (boards.length) allDates.push({ ...day, boards });
+        }
+      }
+    }
+    if (!allDates.length) {
       const liveRes = await Api.getTournamentLive(tournamentId).catch(() => ({ ok: false, data: {} }));
       const live = liveRes.ok ? liveRes.data || {} : {};
       const localDate =
         live.currentDay?.localDate || live.doublesDay?.localDate || data.today || '';
       const viewBoards = [];
       if ((live.matches || []).length) {
+        const singlesLabel = String(live.currentDay?.dayLabel || live.currentDay?.roundLabel || '');
+        const singlesQual =
+          /资格赛/.test(singlesLabel) || /^Q[1-4]$/i.test(String(live.currentDay?.roundLabel || ''));
         viewBoards.push({
           kind: 'singles',
           tournamentId,
           tournamentName: live.name || '赛事',
           tour: live.tour || '',
-          draw: 'main',
+          draw: singlesQual ? 'qual' : 'main',
+          dayIndex: Number(live.currentDay?.dayIndex || 0),
           segmentLabel: live.currentDay?.dayLabel || '当前签表',
           matchCount: live.matches.length,
           matches: live.matches,
