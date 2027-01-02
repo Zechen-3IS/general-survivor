@@ -205,10 +205,16 @@ function roundsForTrack(dates, track) {
       if (day.date && !group.dates.includes(day.date)) group.dates.push(day.date);
     }
   }
-  return groups.map((group) => ({
-    ...group,
-    board: mergeRoundBoards(group.boards),
-  }));
+  return groups
+    .map((group) => ({
+      ...group,
+      board: mergeRoundBoards(group.boards),
+    }))
+    .sort((a, b) => {
+      const ai = Math.min(...(a.boards || []).map((board) => Number(board.dayIndex || 0)));
+      const bi = Math.min(...(b.boards || []).map((board) => Number(board.dayIndex || 0)));
+      return ai - bi;
+    });
 }
 
 function roundStillOpen(round) {
