@@ -882,13 +882,16 @@ function drawAvatarHtml(p) {
 function drawPlayerInnerHtml(p, { winnerId = '', pickTag = '' } = {}) {
   const name = p?.name || p?.id || '—';
   const rank = Number(p?.rank || 0);
+  const odds = String(p?.odds || '').trim();
   return `${drawAvatarHtml(p)}
     <span class="draw-player-name">${esc(name)}</span>
     ${
-      rank > 0 || pickTag
+      rank > 0 || pickTag || odds
         ? `<span class="draw-player-meta">${
             rank > 0 ? `<span class="draw-player-rank">${esc(rank)}</span>` : ''
-          }${pickTag ? `<span class="pick-tag">${esc(pickTag)}</span>` : ''}</span>`
+          }${odds ? `<span class="draw-player-odds">${esc(odds)}</span>` : ''}${
+            pickTag ? `<span class="pick-tag">${esc(pickTag)}</span>` : ''
+          }</span>`
         : ''
     }`;
 }
@@ -1000,6 +1003,7 @@ function doublesTeamAsPlayer(side) {
     teamId: side?.teamId || id,
     name: teamLabel(side),
     rank: Number(p1.rank || 0),
+    odds: String(side?.odds || '').trim(),
     photoUrl: p1.photoUrl || p1.photo || (p1.id ? `/static/players/${p1.id}.png` : ''),
     partner: p2.id || p2.name ? { id: p2.id || '', name: p2.name || '' } : null,
   };

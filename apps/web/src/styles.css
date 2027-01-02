@@ -1351,6 +1351,13 @@ button.draw-player.pick-side:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+.draw-player-odds {
+  color: var(--ink);
+  font-size: 0.78rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
 @media (max-width: 720px) {
   .site-header-inner {
     flex-wrap: wrap;
