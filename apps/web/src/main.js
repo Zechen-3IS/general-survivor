@@ -1251,11 +1251,26 @@ function playerLabel(p) {
   return `${p.name || p.id}${rank}`;
 }
 
+function singlesPickHref(entryId, tournamentId, dayIndex) {
+  const qs = [];
+  if (entryId) qs.push(`entryId=${encodeURIComponent(entryId)}`);
+  if (tournamentId) qs.push(`tournamentId=${encodeURIComponent(tournamentId)}`);
+  if (dayIndex) qs.push(`dayIndex=${encodeURIComponent(dayIndex)}`);
+  return `#/pick${qs.length ? `?${qs.join('&')}` : ''}`;
+}
+
 async function renderPick(params) {
-  if (!requireAuth(`/pick?entryId=${params.entryId || ''}&tournamentId=${params.tournamentId || ''}`))
+  if (
+    !requireAuth(
+      `/pick?entryId=${params.entryId || ''}&tournamentId=${params.tournamentId || ''}${
+        params.dayIndex ? `&dayIndex=${params.dayIndex}` : ''
+      }`,
+    )
+  )
     return;
   const entryId = params.entryId || '';
   const tournamentId = params.tournamentId || '';
+  const dayIndex = params.dayIndex || '';
   if (!entryId && !tournamentId) {
     go('/');
     return;
@@ -1265,7 +1280,7 @@ async function renderPick(params) {
     app.innerHTML = shell(`<div class="panel"><p class="muted">加载今日选人…</p></div>`, '/pick-day');
   }
   try {
-    const res = await Api.getMatchDay(entryId || undefined, tournamentId || undefined);
+    const res = await Api.getMatchDay(entryId || undefined, tournamentId || undefined, dayIndex || undefined);
     if (!res.ok) throw new Error(res.message || '加载失败');
     const d = res.data || {};
     const entry = d.entry || {};
@@ -1366,7 +1381,7 @@ async function renderPick(params) {
         </div>
         <div class="track-switch">
           <div class="seg">
-            <a href="#/pick?entryId=${encodeURIComponent(entry.id || entryId)}&tournamentId=${encodeURIComponent(entry.tournamentId || tournamentId)}" class="active">单打选人</a>
+            <a href="${singlesPickHref(entry.id || entryId, entry.tournamentId || tournamentId, md.dayIndex || dayIndex)}" class="active">单打选人</a>
             <a href="#/doubles-pick?tournamentId=${encodeURIComponent(entry.tournamentId || tournamentId)}">双打选人</a>
           </div>
         </div>
@@ -1503,6 +1518,7 @@ async function renderPick(params) {
           renderPick({
             entryId: entry.id || entryId,
             tournamentId: entry.tournamentId || tournamentId,
+            dayIndex: md.dayIndex || dayIndex,
           });
         } catch (err) {
           toast(err.message || '提交失败');
@@ -1511,11 +1527,12 @@ async function renderPick(params) {
       document.getElementById('clear-pick')?.addEventListener('click', async () => {
         if (!confirm('清空今日选人？')) return;
         try {
-          await Api.clearPick(entry.id || entryId);
+          await Api.clearPick(entry.id || entryId, md.dayIndex || dayIndex);
           toast('已清空');
           renderPick({
             entryId: entry.id || entryId,
             tournamentId: entry.tournamentId || tournamentId,
+            dayIndex: md.dayIndex || dayIndex,
           });
         } catch (err) {
           toast(err.message || '清空失败');
@@ -1527,6 +1544,7 @@ async function renderPick(params) {
     startPickRefresh('/pick', {
       entryId: entry.id || entryId,
       tournamentId: entry.tournamentId || tournamentId,
+      dayIndex: md.dayIndex || dayIndex,
     });
   } catch (err) {
     app.innerHTML = shell(
@@ -1740,7 +1758,7 @@ async function renderDoublesPick(params) {
         </div>
         <div class="track-switch">
           <div class="seg">
-            <a href="#/pick?tournamentId=${encodeURIComponent(tournamentId)}">单打选人</a>
+            <a href="${singlesPickHref('', tournamentId, '')}">单打选人</a>
             <a href="#/doubles-pick?tournamentId=${encodeURIComponent(tournamentId)}" class="active">双打选人</a>
           </div>
         </div>

@@ -162,10 +162,11 @@ export const Api = {
   getPickSlate() {
     return withAuth(() => request('/entries/me/pick-slate'));
   },
-  getMatchDay(entryId, tournamentId) {
+  getMatchDay(entryId, tournamentId, dayIndex) {
     const qs = [];
     if (entryId) qs.push(`entryId=${encodeURIComponent(entryId)}`);
     if (tournamentId) qs.push(`tournamentId=${encodeURIComponent(tournamentId)}`);
+    if (dayIndex) qs.push(`dayIndex=${encodeURIComponent(dayIndex)}`);
     const q = qs.length ? `?${qs.join('&')}` : '';
     return withAuth(() => request(`/entries/me/active/matchday${q}`));
   },
@@ -179,8 +180,11 @@ export const Api = {
       request('/entries/me/active/pick', { method: 'PUT', body: payload }),
     ).catch((err) => ({ ok: false, message: err.message, data: null }));
   },
-  clearPick(entryId) {
-    const q = entryId ? `?entryId=${encodeURIComponent(entryId)}` : '';
+  clearPick(entryId, dayIndex) {
+    const qs = [];
+    if (entryId) qs.push(`entryId=${encodeURIComponent(entryId)}`);
+    if (dayIndex) qs.push(`dayIndex=${encodeURIComponent(dayIndex)}`);
+    const q = qs.length ? `?${qs.join('&')}` : '';
     return withAuth(() =>
       request(`/entries/me/active/pick${q}`, { method: 'DELETE' }),
     );
