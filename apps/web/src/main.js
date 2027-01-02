@@ -97,6 +97,11 @@ function compactRoundCode(board) {
   const partSuffix = !half && part ? `/${cnRoundNum(part[1])}` : '';
   const suffix = half || partSuffix;
   if (boardIsDoubles(board)) {
+    const dblSeg = text.match(/双打第([1-9一二三四五六七八九十])段/);
+    const day = dblSeg
+      ? cnRoundNum(dblSeg[1]) || String(dblSeg[1] || '').trim()
+      : String(board?.dayIndex || '').trim();
+    if (day) return `D${day}${half}`;
     let dBase = '';
     if (/四分之一决赛|八强|\bQF\b/i.test(text)) dBase = 'QF';
     else if (/半决赛|\bSF\b/i.test(text)) dBase = 'SF';
@@ -106,8 +111,6 @@ function compactRoundCode(board) {
       if (hit) dBase = `R${cnRoundNum(hit[1])}`;
     }
     if (dBase) return `${dBase}${suffix}`;
-    const day = part ? cnRoundNum(part[1]) : String(board?.dayIndex || '').trim();
-    if (day) return `D${day}${half}`;
     return half ? `D${half}` : 'D';
   }
   const qHit =
@@ -1152,13 +1155,21 @@ async function renderPickDay(params = {}) {
         });
       }
       if ((live.doublesMatches || []).length) {
+        const doublesDayIndex = Number(
+          live.doublesDay?.dayIndex || live.doublesMatches[0]?.dayIndex || 1,
+        );
+        const doublesLabel = String(live.doublesDay?.dayLabel || '');
         viewBoards.push({
           kind: 'doubles',
           tournamentId,
           tournamentName: live.name || '赛事',
           tour: live.tour || '',
           draw: 'doubles',
-          segmentLabel: live.doublesDay?.dayLabel || '双打签表',
+          dayIndex: doublesDayIndex,
+          segmentLabel:
+            doublesLabel && !/资格赛/.test(doublesLabel)
+              ? doublesLabel
+              : `双打第${doublesDayIndex}段`,
           matchCount: live.doublesMatches.length,
           matches: live.doublesMatches,
           canPick: false,
