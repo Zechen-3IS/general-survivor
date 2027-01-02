@@ -39,11 +39,37 @@ export function sortByDraw(matches) {
   });
 }
 
-export function groupDrawTree(matches, roundLabel) {
+export function isSplitSegmentLabel(text) {
+  return /上半区|下半区|第[1-3一二三]段/.test(String(text || ''));
+}
+
+function fullRoundMatchCount(roundLabel) {
+  const text = String(roundLabel || '');
+  const upper = text.toUpperCase();
+  if (/\bR128\b/.test(upper)) return 64;
+  if (/\bR64\b/.test(upper)) return 32;
+  if (/\bR32\b/.test(upper)) return 16;
+  if (/\bR16\b/.test(upper)) return 8;
+  if (/\bQF\b/.test(upper) || /八强|四分之一/.test(text)) return 4;
+  if (/\bSF\b/.test(upper) || /半决赛/.test(text)) return 2;
+  if ((/\bF\b/.test(upper) || /决赛/.test(text)) && !/半决赛|四分之一/.test(text)) return 1;
+  return 0;
+}
+
+export function isSplitSegmentView(matches, roundLabel, extraLabels = []) {
+  const labels = [roundLabel, ...(extraLabels || [])].map((x) => String(x || '')).join(' ');
+  if (isSplitSegmentLabel(labels)) return true;
+  const expected = fullRoundMatchCount(labels) || fullRoundMatchCount(roundLabel);
+  const n = (matches || []).length;
+  return expected > 0 && n > 0 && n < expected && n <= Math.ceil(expected / 2);
+}
+
+export function groupDrawTree(matches, roundLabel, opts = {}) {
   const list = sortByDraw(matches);
   if (!list.length) return [];
   const n = list.length;
   const next = nextRoundLabel(roundLabel);
+  const splitSegment = !!opts.splitSegment || isSplitSegmentView(list, roundLabel, opts.labels);
   const pairSize = n >= 2 ? 2 : 1;
   const quarters = [];
   const qTotal = Math.ceil(n / pairSize);
@@ -51,7 +77,7 @@ export function groupDrawTree(matches, roundLabel) {
     const pair = list.slice(i, i + pairSize);
     const qIndex = Math.floor(i / pairSize);
     let title = `1/4区 ${qIndex + 1}`;
-    if (qTotal <= 2) title = qIndex === 0 ? '上半区' : '下半区';
+    if (!splitSegment && qTotal <= 2) title = qIndex === 0 ? '上半区' : '下半区';
     if (n <= 2) title = roundLabel || '本轮';
     quarters.push({
       id: `q-${qIndex}`,
@@ -61,7 +87,7 @@ export function groupDrawTree(matches, roundLabel) {
       matches: pair,
     });
   }
-  if (quarters.length <= 2) {
+  if (quarters.length <= 2 || splitSegment) {
     return [{ id: 'all', title: roundLabel || '本轮签表', quarters }];
   }
   const mid = Math.ceil(quarters.length / 2);

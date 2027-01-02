@@ -1,6 +1,6 @@
 import { Api, Auth, assetUrl, getUser } from './api.js';
 import { clearSession, getToken } from './auth.js';
-import { groupDrawTree } from './drawTree.js';
+import { groupDrawTree, isSplitSegmentView } from './drawTree.js';
 import { enrichCard, enrichCards } from './reviveCard.js';
 
 const app = document.getElementById('app');
@@ -943,10 +943,12 @@ function drawMatchHtml(m, index, pickState) {
   </article>`;
 }
 
-function drawBoardHtml(matches, roundLabel, pickState) {
+function drawBoardHtml(matches, roundLabel, pickState, extraLabels) {
   const list = (matches || []).map(normalizeDrawMatch);
   if (!list.length) return '<p class="muted" style="margin:0">签表尚未公布。</p>';
-  const tree = groupDrawTree(list, roundLabel || '本轮');
+  const labels = extraLabels || [];
+  const splitSegment = isSplitSegmentView(list, roundLabel, labels);
+  const tree = groupDrawTree(list, roundLabel || '本轮', { splitSegment, labels });
   let seq = 0;
   return `<div class="draw-board draw-board-${tree.length}">
     ${tree
@@ -1058,7 +1060,7 @@ function pickBoardHtml(b) {
   const matches = b.matches || [];
   const round = b.segmentLabel || b.dayLabel || track;
   const boardHtml = matches.length
-    ? drawBoardHtml(matches, round)
+    ? drawBoardHtml(matches, round, null, [b.segmentLabel, b.dayLabel, b.roundLabel])
     : `<p class="muted">${esc(b.pickBlockedReason || '这一天暂无该段场次')}</p>`;
   const action =
     b.canPick === false
@@ -1394,7 +1396,7 @@ async function renderPick(params) {
               isAlt: altPlayerId === tid && altMatchId === m.id,
               consumed: consumed.has(tid),
             };
-          })
+          }, [md.segmentLabel, md.dayLabel, md.roundLabel, dayLabel, pickMeta.dayLabel])
         : `<p class="muted">${esc(pickBlocked || '暂无当日场次。')}</p>`;
 
       app.innerHTML = shell(
@@ -1776,7 +1778,7 @@ async function renderDoublesPick(params) {
               isAlt: !!(altSelected && altSelected.matchId === m.id && altSelected.teamId === tid),
               consumed: consumed.has(tid),
             };
-          })
+          }, [d.segmentLabel, d.roundLabel, d.dayLabel])
         : `<p class="muted">正赛签表公布后开放双打选人。</p>`;
 
       app.innerHTML = shell(
