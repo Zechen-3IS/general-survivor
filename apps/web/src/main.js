@@ -25,10 +25,10 @@ function go(path) {
   location.hash = path;
 }
 
-function pickScheduleHref(tournamentId, date, track) {
+function pickScheduleHref(tournamentId, round, track) {
   if (!tournamentId) return '#/pick-day';
   const qs = [`tournamentId=${encodeURIComponent(tournamentId)}`];
-  if (date) qs.push(`date=${encodeURIComponent(date)}`);
+  if (round) qs.push(`round=${encodeURIComponent(round)}`);
   if (String(track || '').toLowerCase() === 'doubles') qs.push('track=doubles');
   return `#/pick-day?${qs.join('&')}`;
 }
@@ -142,15 +142,6 @@ function compactRoundCode(board) {
   return base ? `${base}${suffix}` : suffix ? `R${suffix}` : '';
 }
 
-function dateRoundCaption(boards) {
-  const codes = [];
-  for (const board of boards || []) {
-    const code = compactRoundCode(board);
-    if (code && !codes.includes(code)) codes.push(code);
-  }
-  return codes.join(' · ');
-}
-
 function boardIsDoubles(board) {
   return board?.kind === 'doubles' || String(board?.draw || '').toLowerCase() === 'doubles';
 }
@@ -163,6 +154,78 @@ function datesForTrack(dates, track) {
       boards: (d.boards || []).filter((b) => boardIsDoubles(b) === wantDoubles),
     }))
     .filter((d) => (d.boards || []).length);
+}
+
+function boardRoundKey(board) {
+  return compactRoundCode(board) || `S${board?.dayIndex || 0}`;
+}
+
+function mergeRoundBoards(boards) {
+  const list = boards || [];
+  if (!list.length) return null;
+  const seen = new Set();
+  const matches = [];
+  for (const board of list) {
+    for (const match of board.matches || []) {
+      const id = String(match?.id || '');
+      if (id && seen.has(id)) continue;
+      if (id) seen.add(id);
+      matches.push(match);
+    }
+  }
+  const pickable = list.find((b) => b.canPick) || list[0];
+  return {
+    ...pickable,
+    matches,
+    matchCount: matches.length || pickable.matchCount || 0,
+    canPick: list.some((b) => b.canPick),
+    pickBlockedReason: list.some((b) => b.canPick)
+      ? ''
+      : pickable.pickBlockedReason || list.find((b) => b.pickBlockedReason)?.pickBlockedReason || '',
+  };
+}
+
+function roundsForTrack(dates, track) {
+  const groups = [];
+  const index = new Map();
+  for (const day of datesForTrack(dates, track)) {
+    for (const board of day.boards || []) {
+      const key = boardRoundKey(board);
+      if (!index.has(key)) {
+        index.set(key, groups.length);
+        groups.push({
+          key,
+          dates: [day.date],
+          boards: [board],
+        });
+        continue;
+      }
+      const group = groups[index.get(key)];
+      group.boards.push(board);
+      if (day.date && !group.dates.includes(day.date)) group.dates.push(day.date);
+    }
+  }
+  return groups.map((group) => ({
+    ...group,
+    board: mergeRoundBoards(group.boards),
+  }));
+}
+
+function roundStillOpen(round) {
+  const matches = round?.board?.matches || [];
+  if (!matches.length) return !!round?.board?.canPick;
+  return matches.some((m) => String(m.status || '') !== 'finished');
+}
+
+function defaultRoundKey(rounds, params, data) {
+  if (params.round && rounds.some((r) => r.key === params.round)) return params.round;
+  const dateHint = params.date || data?.defaultDate || '';
+  if (dateHint) {
+    const onDate = rounds.filter((r) => (r.dates || []).includes(dateHint));
+    const open = onDate.find((r) => r.board?.canPick) || onDate.find(roundStillOpen) || onDate[0];
+    if (open) return open.key;
+  }
+  return (rounds.find((r) => r.board?.canPick) || rounds.find(roundStillOpen) || rounds[0] || {}).key || '';
 }
 
 function formatMatchWhen(m) {
@@ -1022,7 +1085,7 @@ async function renderPickDay(params = {}) {
         <div class="page-head">
           <div>
             <h1>选人</h1>
-            <p class="lead">先选择已报名的赛事，再按日期查看当天赛程。</p>
+            <p class="lead">先选择已报名的赛事，再按轮次查看签表。</p>
           </div>
         </div>
         <div class="panel pick-my-events">
@@ -1037,7 +1100,7 @@ async function renderPickDay(params = {}) {
                 <div class="title">${esc(e.tournamentName || e.name || e.tournamentId)}
                   ${e.tour ? `<span class="pill">${esc(e.tour)}</span>` : ''}
                 </div>
-                <div class="meta">${esc(entrySummaryZh(e))} · 查看日期与赛程</div>
+                <div class="meta">${esc(entrySummaryZh(e))} · 查看轮次与签表</div>
               </a>`,
                     )
                     .join('')
@@ -1104,14 +1167,14 @@ async function renderPickDay(params = {}) {
         });
       }
     }
-    const trackDates = datesForTrack(allDates, track);
-    const selected = params.date || data.defaultDate || (trackDates[0] && trackDates[0].date) || '';
-    const current = trackDates.find((d) => d.date === selected) || trackDates[0] || null;
-    const boards = current?.boards || [];
+    const trackRounds = roundsForTrack(allDates, track);
+    const selected = defaultRoundKey(trackRounds, params, data);
+    const current = trackRounds.find((r) => r.key === selected) || trackRounds[0] || null;
+    const boards = current?.board ? [current.board] : [];
     const mineEntry = ((mineRes.ok && mineRes.data && mineRes.data.entries) || []).find(
       (e) => String(e.tournamentId) === String(tournamentId),
     );
-    const sample = boards[0] || trackDates[0]?.boards?.[0] || allDates[0]?.boards?.[0] || {};
+    const sample = boards[0] || trackRounds[0]?.board || allDates[0]?.boards?.[0] || {};
     const tourName = mineEntry?.tournamentName || sample.tournamentName || '赛事';
     const tour = mineEntry?.tour || sample.tour || '';
     const html = `
@@ -1119,7 +1182,7 @@ async function renderPickDay(params = {}) {
         <div>
           <p class="muted" style="margin:0 0 8px"><a href="#/pick-day">返回报名赛事</a></p>
           <h1>${esc(tourName)}${tour ? ` <span class="pill">${esc(tour)}</span>` : ''}</h1>
-          <p class="lead">${mineEntry ? `${esc(entrySummaryZh(mineEntry))} · ` : ''}先选单打或双打，再点日期查看当天赛程。</p>
+          <p class="lead">${mineEntry ? `${esc(entrySummaryZh(mineEntry))} · ` : ''}先选单打或双打，再点轮次查看签表。</p>
         </div>
       </div>
       <div class="track-switch">
@@ -1128,45 +1191,37 @@ async function renderPickDay(params = {}) {
           <button type="button" data-track="doubles" class="${track === 'doubles' ? 'active' : ''}">双打</button>
         </div>
       </div>
-      <div class="date-strip" id="pick-dates">
+      <div class="date-strip" id="pick-rounds">
         ${
-          trackDates.length
-            ? trackDates
+          trackRounds.length
+            ? trackRounds
                 .map(
-                  (d) => `
-            <button type="button" class="date-btn${d.date === (current && current.date) ? ' active' : ''}" data-date="${esc(d.date)}">
-              <span class="date-day">${esc(d.label || d.date)}</span>
-              ${dateRoundCaption(d.boards) ? `<span class="date-round">${esc(dateRoundCaption(d.boards))}</span>` : ''}
+                  (r) => `
+            <button type="button" class="date-btn${r.key === (current && current.key) ? ' active' : ''}" data-round="${esc(r.key)}">
+              <span class="date-day">${esc(r.key)}</span>
             </button>`,
                 )
                 .join('')
-            : `<p class="muted">这一站当前没有可查看的${track === 'doubles' ? '双打' : '单打'}赛程日期。</p>`
+            : `<p class="muted">这一站当前没有可查看的${track === 'doubles' ? '双打' : '单打'}轮次。</p>`
         }
       </div>
-      ${
-        current
-          ? `<p class="muted" style="margin:12px 0 0">${esc(current.label)} · ${boards.length} 项</p>`
-          : ''
-      }
       <div class="pick-day-boards" style="margin-top:14px">
-        ${boards.map(pickBoardHtml).join('') || (current ? '<p class="empty">这一天暂无赛程</p>' : '')}
+        ${boards.map(pickBoardHtml).join('') || (current ? '<p class="empty">这一轮暂无赛程</p>' : '')}
       </div>`;
     app.innerHTML = shell(html, '/pick-day');
     document.getElementById('pick-track-seg')?.querySelectorAll('[data-track]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const nextTrack = btn.getAttribute('data-track') === 'doubles' ? 'doubles' : 'singles';
-        const nextDates = datesForTrack(allDates, nextTrack);
-        const keepDate =
-          nextDates.find((d) => d.date === (current && current.date))?.date ||
-          nextDates.find((d) => d.date === data.defaultDate)?.date ||
-          nextDates[0]?.date ||
-          '';
-        go(pickScheduleHref(tournamentId, keepDate, nextTrack).replace(/^#/, ''));
+        const nextRounds = roundsForTrack(allDates, nextTrack);
+        const keepRound =
+          nextRounds.find((r) => r.key === (current && current.key))?.key ||
+          defaultRoundKey(nextRounds, {}, data);
+        go(pickScheduleHref(tournamentId, keepRound, nextTrack).replace(/^#/, ''));
       });
     });
-    document.getElementById('pick-dates')?.querySelectorAll('[data-date]').forEach((btn) => {
+    document.getElementById('pick-rounds')?.querySelectorAll('[data-round]').forEach((btn) => {
       btn.addEventListener('click', () =>
-        go(pickScheduleHref(tournamentId, btn.getAttribute('data-date') || '', track).replace(/^#/, '')),
+        go(pickScheduleHref(tournamentId, btn.getAttribute('data-round') || '', track).replace(/^#/, '')),
       );
     });
   } catch (err) {
@@ -1976,7 +2031,7 @@ async function renderTournament(params) {
         <div class="revive-grid" id="revive-cards"></div>
       </div>
       <div class="panel">
-        <p class="muted" style="margin:0">签表请到「选人」页按日期查看。</p>
+        <p class="muted" style="margin:0">签表请到「选人」页按轮次查看。</p>
         <p style="margin:10px 0 0"><a class="btn ghost" href="${pickScheduleHref(id, '', 'singles')}">查看签表与赛程</a></p>
       </div>
       <div class="panel">
