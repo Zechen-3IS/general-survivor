@@ -424,6 +424,37 @@ button {
   margin: 0 0 18px;
 }
 
+.date-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.date-btn {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-soft);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.date-btn.active {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+}
+
+.pick-day-boards {
+  display: grid;
+  gap: 16px;
+}
+
+.pick-day-board .draw-board {
+  margin-top: 8px;
+}
+
 .partner-field {
   display: flex;
   flex-direction: column;

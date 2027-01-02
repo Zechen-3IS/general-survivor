@@ -46,7 +46,28 @@ def test_registration_closed_blocks_players():
         score_ladder_json="[]",
         prize_ladder_json="[]",
     )
-    db.add(tour)
+    peer = Tournament(
+        id="tour-closed-test-b",
+        slot_id=slot.id,
+        name="截止测试站乙",
+        tour="ATP",
+        level="250",
+        city="",
+        surface="",
+        capacity=32,
+        status="open",
+        status_label="报名中",
+        start_date=today + timedelta(days=10),
+        end_date=today + timedelta(days=16),
+        days=7,
+        bye_n=0,
+        entry_count=0,
+        candidate_capacity=40,
+        blurb="",
+        score_ladder_json="[]",
+        prize_ladder_json="[]",
+    )
+    db.add_all([tour, peer])
     db.commit()
     db.refresh(tour)
 

@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core.db import get_db
 from app.core.security import get_admin_user
+from app.domain.day_labels import day_label_for
 from app.domain.entry_ops import (
     admin_register_user,
     apply_allocation,
@@ -20,11 +21,18 @@ from app.domain.entry_ops import (
     preview_allocation,
     registration_board,
 )
+from app.domain.live_sync import format_cn_date, format_start_texts, match_local_date
+from app.domain.match_schedule import infer_match_round_label, is_qual_match_row
+from app.domain.official_ladder import is_qual_round_label
+from app.domain.doubles_settlement import _team_label
 from app.domain.revive import list_user_cards
 from app.models import (
     CalendarSlot,
     DailyPick,
     DayResult,
+    DoublesDailyPick,
+    DoublesDayResult,
+    DoublesEntry,
     Entry,
     Match,
     Tournament,
@@ -47,6 +55,254 @@ def _match_player_name(db: Session, match_id: Optional[str], player_id: Optional
     if m.player_b_id == player_id:
         return m.player_b_name or player_id
     return player_id
+
+
+def _match_team_name(
+    match: Optional[Match],
+    team_id: Optional[str],
+    *,
+    db: Optional[Session] = None,
+    match_id: Optional[str] = None,
+) -> str:
+    if not team_id:
+        return ""
+    m = match
+    if m is None and db is not None and match_id:
+        m = db.get(Match, match_id)
+    if m is None:
+        return team_id
+    return _team_label(m, team_id) or team_id
+
+
+def _partner_nickname(
+    db: Session,
+    *,
+    entry: DoublesEntry,
+    pick: Optional[DoublesDailyPick] = None,
+) -> str:
+    uid = entry.partner_user_id
+    if not uid and pick is not None:
+        uid = pick.partner_user_id
+    if uid is None or uid == 0:
+        return ""
+    if int(uid) < 0:
+        return "随机配对"
+    u = db.get(User, int(uid))
+    return u.nickname if u else f"用户{uid}"
+
+
+def _doubles_pick_meta(
+    *,
+    match: Optional[Match],
+    days: List[TournamentDay],
+    day_index: int,
+) -> dict:
+    day = None
+    if match is not None:
+        from app.domain.doubles_segments import segment_label_for_matches
+
+        payload = admin_match_dict(match, None)
+        label = segment_label_for_matches([match], all_matches=None) or payload["roundLabel"]
+        return {
+            "draw": "main",
+            "drawLabel": "正赛",
+            "isQualifying": False,
+            "roundLabel": label,
+            "dateLabel": "",
+            "dayLabel": label or "双打",
+            "discipline": "doubles",
+            "disciplineLabel": "双打",
+        }
+    label = day_label_for(days, day_index) if days else f"D{day_index}"
+    local = None
+    if days:
+        hit = next((d for d in days if int(d.t) == int(day_index)), None)
+        if hit is not None:
+            local = hit.local_date
+    return {
+        "draw": "main",
+        "drawLabel": "正赛",
+        "isQualifying": False,
+        "roundLabel": "",
+        "dateLabel": format_cn_date(local) if local else "",
+        "dayLabel": label,
+        "discipline": "doubles",
+        "disciplineLabel": "双打",
+    }
+
+
+def _doubles_entry_status(entry: DoublesEntry) -> str:
+    if (entry.status or "") == "paired":
+        return entry.play_status or "alive"
+    return entry.status or ""
+
+
+def _doubles_pick_row(
+    db: Session,
+    *,
+    entry: DoublesEntry,
+    pick: DoublesDailyPick,
+    user: Optional[User],
+    tour: Optional[Tournament],
+    match: Optional[Match],
+    result: Optional[DoublesDayResult],
+) -> dict:
+    days = list(tour.day_rows) if tour is not None else []
+    meta = _doubles_pick_meta(match=match, days=days, day_index=int(pick.day_index or 0))
+    main_name = _match_team_name(match, pick.main_team_id, db=db, match_id=pick.main_match_id)
+    alt_name = _match_team_name(
+        None, pick.alt_team_id, db=db, match_id=pick.alt_match_id
+    )
+    partner = _partner_nickname(db, entry=entry, pick=pick)
+    return {
+        "entryId": entry.id,
+        "userId": entry.user_id,
+        "nickname": user.nickname if user else f"用户{entry.user_id}",
+        "tournamentId": entry.tournament_id,
+        "tournamentName": tour.name if tour else entry.tournament_id,
+        "tour": tour.tour if tour else "",
+        "entryStatus": _doubles_entry_status(entry),
+        "entryDraw": "main",
+        "pairStatus": entry.status or "",
+        "partnerUserId": entry.partner_user_id or pick.partner_user_id,
+        "partnerNickname": partner,
+        "dayIndex": pick.day_index,
+        **meta,
+        "mainPlayerId": pick.main_team_id,
+        "mainPlayerName": main_name,
+        "altPlayerId": pick.alt_team_id or "",
+        "altPlayerName": alt_name,
+        "locked": bool(pick.locked),
+        "submittedAtMs": int(pick.submitted_at_ms or 0),
+        "outcome": result.outcome if result else "",
+        "effectivePlayerName": (result.effective_team_name if result else "") or "",
+        "points": float(result.personal_points) if result else None,
+    }
+
+
+def _days_by_index(days: List[TournamentDay]) -> dict:
+    return {int(d.t): d for d in days}
+
+
+def _round_from_match_id(match_id: str) -> str:
+    mid = (match_id or "").upper()
+    for token in ("R128", "R64", "R32", "R16", "QF", "SF"):
+        if f"-{token}-" in mid or mid.endswith(f"-{token}"):
+            return token
+    if mid.endswith("-F") or "-F-" in mid:
+        return "F"
+    return ""
+
+
+def admin_match_dict(m: Match, day: Optional[TournamentDay] = None) -> dict:
+    """管理台场次：标出资格赛/正赛、轮次与日期。"""
+    is_q = is_qual_match_row(m)
+    day_round = (getattr(day, "round_label", None) or "") if day else ""
+    if not is_q and is_qual_round_label(day_round):
+        day_round = _round_from_match_id(m.id)
+    local = match_local_date(m)
+    if local is None and day is not None:
+        local = getattr(day, "local_date", None)
+    unix = int((getattr(m, "start_at_ms", 0) or 0) / 1000) or None
+    from app.domain.venue_tz import tz_for_match
+
+    times = format_start_texts(unix, tz_for_match(m))
+    disc = (getattr(m, "discipline", None) or "singles").lower()
+    return {
+        "id": m.id,
+        "dayIndex": m.day_index,
+        "court": m.court,
+        "status": m.status,
+        "startHint": m.start_hint,
+        "scoreText": m.score_text or "",
+        "playerA": {"id": m.player_a_id, "name": m.player_a_name, "rank": m.player_a_rank},
+        "playerB": {"id": m.player_b_id, "name": m.player_b_name, "rank": m.player_b_rank},
+        "playerA2": {
+            "id": getattr(m, "player_a2_id", None) or "",
+            "name": getattr(m, "player_a2_name", None) or "",
+        },
+        "playerB2": {
+            "id": getattr(m, "player_b2_id", None) or "",
+            "name": getattr(m, "player_b2_name", None) or "",
+        },
+        "winnerPlayerId": m.winner_player_id,
+        "source": m.source,
+        "discipline": disc,
+        "disciplineLabel": "双打" if disc == "doubles" else "单打",
+        "isQualifying": is_q,
+        "draw": "qual" if is_q else "main",
+        "drawLabel": "资格赛" if is_q else "正赛",
+        "roundLabel": infer_match_round_label(m, day_round),
+        "date": local.isoformat() if local else "",
+        "dateLabel": format_cn_date(local) if local else "",
+        "startAtLocal": times.get("startAtLocal") or "",
+    }
+
+
+def _pick_draw_meta(
+    *,
+    entry: Entry,
+    match: Optional[Match],
+    days: List[TournamentDay],
+) -> dict:
+    day = None
+    if match is not None:
+        day = next((d for d in days if int(d.t) == int(match.day_index or 0)), None)
+        payload = admin_match_dict(match, day)
+        return {
+            "draw": payload["draw"],
+            "drawLabel": payload["drawLabel"],
+            "isQualifying": payload["isQualifying"],
+            "roundLabel": payload["roundLabel"],
+            "dateLabel": payload["dateLabel"],
+            "dayLabel": payload["drawLabel"],
+            "disciplineLabel": payload["disciplineLabel"],
+        }
+    draw = (entry.draw or "main").lower()
+    is_q = draw in ("qual", "qualifying")
+    day_index = int(getattr(entry, "day_index", 0) or 0)
+    label = day_label_for(days, day_index) if days else f"D{day_index}"
+    local = None
+    if days:
+        hit = next((d for d in days if int(d.t) == day_index), None)
+        if hit is not None:
+            local = hit.local_date
+    return {
+        "draw": "qual" if is_q else "main",
+        "drawLabel": "资格赛" if is_q else "正赛",
+        "isQualifying": is_q,
+        "roundLabel": "",
+        "dateLabel": format_cn_date(local) if local else "",
+        "dayLabel": label,
+        "disciplineLabel": "单打",
+    }
+
+
+def _annotate_day_timeline(timeline: list, matches: List[Match]) -> list:
+    by_day: dict = {}
+    for m in matches:
+        by_day.setdefault(int(m.day_index or 0), []).append(m)
+    out = []
+    for row in timeline:
+        day_matches = by_day.get(int(row.get("t") or 0), [])
+        qual_n = sum(1 for m in day_matches if is_qual_match_row(m))
+        main_n = len(day_matches) - qual_n
+        if qual_n and main_n:
+            kind, label = "mixed", "资格赛+正赛"
+        elif qual_n or row.get("isQualifying"):
+            kind, label = "qual", "资格赛"
+        else:
+            kind, label = "main", "正赛"
+        out.append(
+            {
+                **row,
+                "drawKind": kind,
+                "drawLabel": label,
+                "qualMatchCount": qual_n,
+                "mainMatchCount": main_n,
+            }
+        )
+    return out
 
 
 class PatchUserBody(BaseModel):
@@ -117,7 +373,7 @@ def admin_overview(admin: User = Depends(get_admin_user), db: Session = Depends(
 @router.get("/users")
 def list_users(
     q: Optional[str] = Query(default=None),
-    limit: int = Query(default=50, ge=1, le=200),
+    limit: int = Query(default=200, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     admin: User = Depends(get_admin_user),
     db: Session = Depends(get_db),
@@ -128,7 +384,7 @@ def list_users(
         like = f"%{q}%"
         filters.append(or_(User.nickname.ilike(like), User.openid.ilike(like)))
     count_stmt = select(func.count()).select_from(User)
-    stmt = select(User).order_by(User.id.asc())
+    stmt = select(User).order_by(User.id.desc())
     if filters:
         count_stmt = count_stmt.where(*filters)
         stmt = stmt.where(*filters)
@@ -150,6 +406,7 @@ def get_user(user_id: int, admin: User = Depends(get_admin_user), db: Session = 
     entry_rows = []
     for e in entries:
         t = db.get(Tournament, e.tournament_id)
+        days = list(t.day_rows) if t is not None else []
         picks = list(
             db.scalars(
                 select(DailyPick)
@@ -164,9 +421,12 @@ def get_user(user_id: int, admin: User = Depends(get_admin_user), db: Session = 
         pick_rows = []
         for p in picks:
             r = results.get(p.day_index)
+            match = db.get(Match, p.main_match_id) if p.main_match_id else None
+            meta = _pick_draw_meta(entry=e, match=match, days=days)
             pick_rows.append(
                 {
                     "dayIndex": p.day_index,
+                    **meta,
                     "mainPlayerId": p.main_player_id,
                     "mainPlayerName": _match_player_name(db, p.main_match_id, p.main_player_id),
                     "altPlayerId": p.alt_player_id,
@@ -178,14 +438,68 @@ def get_user(user_id: int, admin: User = Depends(get_admin_user), db: Session = 
             )
         entry_rows.append(
             {
-                **entry_to_dict(e, t.name if t else ""),
+                **entry_to_dict(e, t.name if t else "", days=days),
                 "tour": t.tour if t else "",
+                "discipline": "singles",
+                "disciplineLabel": "单打",
+                "picks": pick_rows,
+            }
+        )
+    doubles_entries = list(
+        db.scalars(select(DoublesEntry).where(DoublesEntry.user_id == user.id))
+    )
+    doubles_rows = []
+    for de in doubles_entries:
+        t = db.get(Tournament, de.tournament_id)
+        picks = list(
+            db.scalars(
+                select(DoublesDailyPick)
+                .where(DoublesDailyPick.doubles_entry_id == de.id)
+                .order_by(DoublesDailyPick.day_index.asc())
+            )
+        )
+        results = {
+            r.day_index: r
+            for r in db.scalars(
+                select(DoublesDayResult).where(DoublesDayResult.doubles_entry_id == de.id)
+            )
+        }
+        pick_rows = []
+        for p in picks:
+            match = db.get(Match, p.main_match_id) if p.main_match_id else None
+            pick_rows.append(
+                _doubles_pick_row(
+                    db,
+                    entry=de,
+                    pick=p,
+                    user=user,
+                    tour=t,
+                    match=match,
+                    result=results.get(p.day_index),
+                )
+            )
+        doubles_rows.append(
+            {
+                "id": de.id,
+                "tournamentId": de.tournament_id,
+                "tournamentName": t.name if t else de.tournament_id,
+                "tour": t.tour if t else "",
+                "discipline": "doubles",
+                "disciplineLabel": "双打",
+                "status": de.status,
+                "playStatus": de.play_status,
+                "dayIndex": de.day_index,
+                "partnerUserId": de.partner_user_id,
+                "partnerNickname": _partner_nickname(db, entry=de),
+                "personalPoints": de.personal_points,
+                "tournamentPrize": de.tournament_prize,
                 "picks": pick_rows,
             }
         )
     return {
         "user": user_to_dict(user),
         "entries": entry_rows,
+        "doublesEntries": doubles_rows,
         "reviveCards": list_user_cards(db, user.id),
     }
 
@@ -214,63 +528,147 @@ def admin_list_picks(
             return {"picks": [], "total": 0}
         entry_q = entry_q.where(Entry.tournament_id.in_(tour_ids))
     entries = list(db.scalars(entry_q.order_by(Entry.id.asc()).limit(limit)))
-    if not entries:
+
+    doubles_q = select(DoublesEntry)
+    if userId is not None:
+        doubles_q = doubles_q.where(DoublesEntry.user_id == userId)
+    if tournamentId:
+        doubles_q = doubles_q.where(DoublesEntry.tournament_id == tournamentId)
+    elif slotId:
+        tour_ids = list(
+            db.scalars(select(Tournament.id).where(Tournament.slot_id == slotId))
+        )
+        if not tour_ids:
+            return {"picks": [], "total": 0}
+        doubles_q = doubles_q.where(DoublesEntry.tournament_id.in_(tour_ids))
+    doubles_entries = list(
+        db.scalars(doubles_q.order_by(DoublesEntry.id.asc()).limit(limit))
+    )
+
+    if not entries and not doubles_entries:
         return {"picks": [], "total": 0}
 
-    entry_ids = [e.id for e in entries]
+    user_ids = {e.user_id for e in entries} | {de.user_id for de in doubles_entries}
     users = {
         u.id: u
-        for u in db.scalars(
-            select(User).where(User.id.in_({e.user_id for e in entries}))
-        )
+        for u in db.scalars(select(User).where(User.id.in_(user_ids)))
+    } if user_ids else {}
+    tour_ids_needed = {e.tournament_id for e in entries} | {
+        de.tournament_id for de in doubles_entries
     }
     tours = {
         t.id: t
         for t in db.scalars(
-            select(Tournament).where(Tournament.id.in_({e.tournament_id for e in entries}))
+            select(Tournament)
+            .where(Tournament.id.in_(tour_ids_needed))
+            .options(selectinload(Tournament.day_rows))
         )
-    }
-    picks = list(
-        db.scalars(
-            select(DailyPick)
-            .where(DailyPick.entry_id.in_(entry_ids))
-            .order_by(DailyPick.entry_id.asc(), DailyPick.day_index.asc())
+    } if tour_ids_needed else {}
+    rows = []
+    if entries:
+        entry_ids = [e.id for e in entries]
+        picks = list(
+            db.scalars(
+                select(DailyPick)
+                .where(DailyPick.entry_id.in_(entry_ids))
+                .order_by(DailyPick.entry_id.asc(), DailyPick.day_index.asc())
+            )
+        )
+        match_ids = {p.main_match_id for p in picks if p.main_match_id}
+        matches_by_id = {
+            m.id: m
+            for m in db.scalars(select(Match).where(Match.id.in_(match_ids)))
+        } if match_ids else {}
+        results = {
+            (r.entry_id, r.day_index): r
+            for r in db.scalars(select(DayResult).where(DayResult.entry_id.in_(entry_ids)))
+        }
+        entry_by_id = {e.id: e for e in entries}
+        for p in picks:
+            e = entry_by_id.get(p.entry_id)
+            if not e:
+                continue
+            u = users.get(e.user_id)
+            t = tours.get(e.tournament_id)
+            r = results.get((p.entry_id, p.day_index))
+            match = matches_by_id.get(p.main_match_id) if p.main_match_id else None
+            days = list(t.day_rows) if t is not None else []
+            meta = _pick_draw_meta(entry=e, match=match, days=days)
+            rows.append(
+                {
+                    "entryId": e.id,
+                    "userId": e.user_id,
+                    "nickname": u.nickname if u else f"用户{e.user_id}",
+                    "tournamentId": e.tournament_id,
+                    "tournamentName": t.name if t else e.tournament_id,
+                    "tour": t.tour if t else "",
+                    "entryStatus": e.status,
+                    "entryDraw": e.draw,
+                    "discipline": "singles",
+                    "disciplineLabel": meta.get("disciplineLabel") or "单打",
+                    "partnerNickname": "",
+                    "dayIndex": p.day_index,
+                    **meta,
+                    "mainPlayerId": p.main_player_id,
+                    "mainPlayerName": _match_player_name(db, p.main_match_id, p.main_player_id),
+                    "altPlayerId": p.alt_player_id or "",
+                    "altPlayerName": _match_player_name(db, p.alt_match_id, p.alt_player_id),
+                    "locked": bool(p.locked),
+                    "submittedAtMs": int(p.submitted_at_ms or 0),
+                    "outcome": r.outcome if r else "",
+                    "effectivePlayerName": (r.effective_player_name if r else "") or "",
+                    "points": float(r.points) if r else None,
+                }
+            )
+    if doubles_entries:
+        d_ids = [de.id for de in doubles_entries]
+        d_picks = list(
+            db.scalars(
+                select(DoublesDailyPick)
+                .where(DoublesDailyPick.doubles_entry_id.in_(d_ids))
+                .order_by(
+                    DoublesDailyPick.doubles_entry_id.asc(),
+                    DoublesDailyPick.day_index.asc(),
+                )
+            )
+        )
+        d_match_ids = {p.main_match_id for p in d_picks if p.main_match_id} | {
+            p.alt_match_id for p in d_picks if p.alt_match_id
+        }
+        d_matches = {
+            m.id: m
+            for m in db.scalars(select(Match).where(Match.id.in_(d_match_ids)))
+        } if d_match_ids else {}
+        d_results = {
+            (r.doubles_entry_id, r.day_index): r
+            for r in db.scalars(
+                select(DoublesDayResult).where(DoublesDayResult.doubles_entry_id.in_(d_ids))
+            )
+        }
+        d_by_id = {de.id: de for de in doubles_entries}
+        for p in d_picks:
+            de = d_by_id.get(p.doubles_entry_id)
+            if not de:
+                continue
+            rows.append(
+                _doubles_pick_row(
+                    db,
+                    entry=de,
+                    pick=p,
+                    user=users.get(de.user_id),
+                    tour=tours.get(de.tournament_id),
+                    match=d_matches.get(p.main_match_id) if p.main_match_id else None,
+                    result=d_results.get((p.doubles_entry_id, p.day_index)),
+                )
+            )
+    rows.sort(
+        key=lambda r: (
+            r.get("tournamentName") or "",
+            r.get("nickname") or "",
+            r.get("discipline") or "",
+            int(r.get("dayIndex") or 0),
         )
     )
-    results = {
-        (r.entry_id, r.day_index): r
-        for r in db.scalars(select(DayResult).where(DayResult.entry_id.in_(entry_ids)))
-    }
-    entry_by_id = {e.id: e for e in entries}
-    rows = []
-    for p in picks:
-        e = entry_by_id.get(p.entry_id)
-        if not e:
-            continue
-        u = users.get(e.user_id)
-        t = tours.get(e.tournament_id)
-        r = results.get((p.entry_id, p.day_index))
-        rows.append(
-            {
-                "entryId": e.id,
-                "userId": e.user_id,
-                "nickname": u.nickname if u else f"用户{e.user_id}",
-                "tournamentId": e.tournament_id,
-                "tournamentName": t.name if t else e.tournament_id,
-                "tour": t.tour if t else "",
-                "entryStatus": e.status,
-                "dayIndex": p.day_index,
-                "mainPlayerId": p.main_player_id,
-                "mainPlayerName": _match_player_name(db, p.main_match_id, p.main_player_id),
-                "altPlayerId": p.alt_player_id or "",
-                "altPlayerName": _match_player_name(db, p.alt_match_id, p.alt_player_id),
-                "locked": bool(p.locked),
-                "submittedAtMs": int(p.submitted_at_ms or 0),
-                "outcome": r.outcome if r else "",
-                "effectivePlayerName": (r.effective_player_name if r else "") or "",
-                "points": float(r.points) if r else None,
-            }
-        )
     return {"picks": rows, "total": len(rows)}
 
 
@@ -338,7 +736,14 @@ def list_tournaments(admin: User = Depends(get_admin_user), db: Session = Depend
             .order_by(Tournament.start_date.asc())
         )
     )
-    return {"tournaments": [tournament_to_dict(t) for t in tours]}
+    from app.domain.bye_ops import attach_player_bye_counts
+
+    rows = []
+    for t in tours:
+        row = tournament_to_dict(t)
+        attach_player_bye_counts(db, row, t)
+        rows.append(row)
+    return {"tournaments": rows}
 
 
 @router.get("/tournaments/{tournament_id}")
@@ -372,30 +777,32 @@ def get_tournament(
             .order_by(Match.day_index.asc(), Match.id.asc())
         )
     )
+    from app.domain.venue_tz import remember_tournament_tz
+
+    remember_tournament_tz(t)
+    days = sorted(t.day_rows, key=lambda d: d.t)
+    day_map = _days_by_index(days)
     unfinished = sum(1 for m in matches if m.status != "finished")
+    qual_matches = [m for m in matches if is_qual_match_row(m)]
+    main_matches = [m for m in matches if not is_qual_match_row(m)]
+    tour = tournament_to_dict(t)
+    from app.domain.bye_ops import attach_player_bye_counts
+
+    attach_player_bye_counts(db, tour, t)
+    tour["dayTimeline"] = _annotate_day_timeline(tour.get("dayTimeline") or [], matches)
     return {
-        "tournament": tournament_to_dict(t),
+        "tournament": tour,
         "stats": {
             "alive": int(alive),
             "eliminated": int(eliminated),
             "matches": len(matches),
             "unfinishedMatches": unfinished,
+            "qualMatches": len(qual_matches),
+            "mainMatches": len(main_matches),
+            "unfinishedQualMatches": sum(1 for m in qual_matches if m.status != "finished"),
+            "unfinishedMainMatches": sum(1 for m in main_matches if m.status != "finished"),
         },
-        "matches": [
-            {
-                "id": m.id,
-                "dayIndex": m.day_index,
-                "court": m.court,
-                "status": m.status,
-                "startHint": m.start_hint,
-                "scoreText": m.score_text or "",
-                "playerA": {"id": m.player_a_id, "name": m.player_a_name, "rank": m.player_a_rank},
-                "playerB": {"id": m.player_b_id, "name": m.player_b_name, "rank": m.player_b_rank},
-                "winnerPlayerId": m.winner_player_id,
-                "source": m.source,
-            }
-            for m in matches
-        ],
+        "matches": [admin_match_dict(m, day_map.get(int(m.day_index or 0))) for m in matches],
     }
 
 

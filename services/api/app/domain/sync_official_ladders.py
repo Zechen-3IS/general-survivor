@@ -287,6 +287,10 @@ def apply_ladder_to_tournament(
                     note=row.note,
                 )
             )
+        db.flush()
+        from app.domain.singles_segments import rebuild_singles_segment_schedule
+
+        rebuild_singles_segment_schedule(db, t.id)
 
 
 def sync_season_official_ladders(

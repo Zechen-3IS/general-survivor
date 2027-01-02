@@ -31,6 +31,32 @@ def _is_gs_or_1000_level(level: str) -> bool:
 OPEN_PLAY_HINT = "本站不开放报名，全民可参赛：首日选人即视为参赛"
 
 
+def _now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def line_registration_is_closed(
+    slot: Optional[CalendarSlot],
+    tour_line: str,
+    *,
+    now_ms: Optional[int] = None,
+) -> bool:
+    """本线报名是否已截止。整周 registration_closed 对 ATP/WTA 都生效。"""
+    if slot is None:
+        return False
+    if bool(getattr(slot, "registration_closed", False)):
+        return True
+    line = (tour_line or "").upper()
+    now = _now_ms() if now_ms is None else int(now_ms)
+    if line == "WTA":
+        if bool(getattr(slot, "wta_registration_closed", False)):
+            return True
+        close_at = int(getattr(slot, "wta_registration_close_at_ms", 0) or 0)
+        if close_at and now >= close_at:
+            return True
+    return False
+
+
 def registration_policy_closed(
     tour: Tournament, *, db: Session | None = None
 ) -> tuple[bool, str]:
@@ -182,7 +208,10 @@ def tournament_accepts_registration(
         slot = getattr(tour, "slot", None)
         if slot is None and db is not None and tour.slot_id:
             slot = db.get(CalendarSlot, tour.slot_id)
-        if slot is not None and bool(getattr(slot, "registration_closed", False)):
+        if slot is not None and line_registration_is_closed(slot, tour.tour or ""):
+            line = (tour.tour or "").upper()
+            if line == "WTA" and not bool(getattr(slot, "registration_closed", False)):
+                return False, "本周 WTA 报名已截止"
             return False, "本时段报名已截止"
 
     policy_closed, policy_reason = registration_policy_closed(tour, db=db)
@@ -284,6 +313,13 @@ def entry_board_publish_state(
     if pending_n > 0:
         return False, "调剂尚未完成，正赛与资格赛名单将在调剂完成后公布"
 
+    slot = tournament.slot if getattr(tournament, "slot", None) is not None else None
+    if slot is None and tournament.slot_id:
+        slot = db.get(CalendarSlot, tournament.slot_id)
+    line_closed = line_registration_is_closed(slot, tournament.tour or "")
+    if line_closed:
+        return True, ""
+
     if start and today < start - timedelta(days=days_before):
         return False, "报名尚未截止，名单将在调剂完成后公布"
 
@@ -338,6 +374,11 @@ def allocation_window_started(
     if not tours:
         tours = [tournament]
     start = slot_earliest_start(tours) or tournament.start_date
+    slot = tournament.slot if getattr(tournament, "slot", None) is not None else None
+    if slot is None and tournament.slot_id:
+        slot = db.get(CalendarSlot, tournament.slot_id)
+    if line_registration_is_closed(slot, tournament.tour or ""):
+        return True
     if not start:
         return False
     return today >= start - timedelta(days=days_before)
@@ -531,9 +572,9 @@ def apply_allocation(
             if new_t:
                 new_t.entry_count = int(new_t.entry_count or 0) + 1
             entry.tournament_id = new_tid
-            entry.day_index = _day_index_for(db, new_tid, entry.draw or "main")
 
         entry.draw = plan.draw
+        entry.day_index = _day_index_for(db, entry.tournament_id, entry.draw or "main")
         applied.append(
             {
                 "entryId": entry.id,
@@ -547,12 +588,20 @@ def apply_allocation(
         )
 
     db.commit()
-    # 调剂完成后：为本线各站存活单打发放双打席
+    # 调剂完成后：为本线各站存活单打发放双打席，并按排名发放首日轮空
     try:
+        from app.domain.bye_ops import grant_singles_day1_byes
         from app.domain.doubles_entry_ops import grant_doubles_seats_for_tournament
 
+        rank_by_tour: dict = {}
+        for plan in result.plans:
+            tid = plan.to_tournament_id
+            rank_by_tour.setdefault(tid, {})[plan.entry_id] = int(plan.rank or 10**9)
         for tid in {p.to_tournament_id for p in result.plans}:
             grant_doubles_seats_for_tournament(db, tid)
+            grant_singles_day1_byes(
+                db, tid, rank_hint=rank_by_tour.get(tid)
+            )
         db.commit()
     except Exception:
         db.rollback()
@@ -679,7 +728,7 @@ def registration_board(db: Session, slot_id: str, tour_line: str) -> dict:
             "id": slot_id,
             "label": slot.label if slot else slot_id,
             "note": slot.note if slot else "",
-            "registrationClosed": bool(getattr(slot, "registration_closed", False)) if slot else False,
+            "registrationClosed": line_registration_is_closed(slot, tour_line) if slot else False,
         },
         "tour": tour_line.upper(),
         "n": n,
@@ -793,6 +842,69 @@ def admin_register_user(
     else:
         msg = f"报名成功（{('正赛' if draw == 'main' else '资格赛')} · {reason}）"
     return entry, msg
+
+
+def ensure_scheduled_wta_close_and_allocate(db: Session) -> list[dict]:
+    """WTA 定时截止到达后：关闭本线报名，并对仍 pending 的报名强制调剂。"""
+    now = _now_ms()
+    slots = list(db.scalars(select(CalendarSlot)))
+    out: list[dict] = []
+    for slot in slots:
+        close_at = int(getattr(slot, "wta_registration_close_at_ms", 0) or 0)
+        already = bool(getattr(slot, "wta_registration_closed", False))
+        if not already and not (close_at and now >= close_at):
+            continue
+        if close_at and now < close_at and not already:
+            continue
+        if not already:
+            slot.wta_registration_closed = True
+            db.commit()
+        tours = tours_in_slot_line(db, slot.id, "WTA")
+        if not tours:
+            out.append({"slotId": slot.id, "tour": "WTA", "ok": True, "closed": True, "n": 0})
+            continue
+        pending_n = int(
+            db.scalar(
+                select(func.count())
+                .select_from(Entry)
+                .where(
+                    Entry.tournament_id.in_([t.id for t in tours]),
+                    Entry.status == "alive",
+                    Entry.draw == "pending",
+                )
+            )
+            or 0
+        )
+        if pending_n <= 0:
+            out.append(
+                {
+                    "slotId": slot.id,
+                    "tour": "WTA",
+                    "ok": True,
+                    "closed": True,
+                    "allocated": False,
+                    "pending": 0,
+                }
+            )
+            continue
+        try:
+            payload = apply_allocation(db, slot.id, "WTA", dry_run=False, force=True)
+            out.append(
+                {
+                    "slotId": slot.id,
+                    "tour": "WTA",
+                    "ok": True,
+                    "closed": True,
+                    "allocated": True,
+                    "n": payload.get("n"),
+                }
+            )
+        except Exception as exc:  # noqa: BLE001
+            db.rollback()
+            out.append(
+                {"slotId": slot.id, "tour": "WTA", "ok": False, "reason": str(exc)}
+            )
+    return out
 
 
 def ensure_allocations_due(
@@ -927,6 +1039,10 @@ def list_slots(db: Session) -> List[dict]:
                 "label": s.label,
                 "note": s.note,
                 "registrationClosed": bool(getattr(s, "registration_closed", False)),
+                "wtaRegistrationClosed": line_registration_is_closed(s, "WTA"),
+                "wtaRegistrationCloseAtMs": int(
+                    getattr(s, "wta_registration_close_at_ms", 0) or 0
+                ),
                 "tournaments": [
                     {"id": t.id, "name": t.name, "tour": t.tour, "level": t.level}
                     for t in tours

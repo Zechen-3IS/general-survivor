@@ -47,30 +47,11 @@ def _day_points(db: Session, tournament_id: str, day_index: int) -> float:
 
 
 def _prev_day_points(db: Session, tournament_id: str, day_index: int) -> float:
-    """上一比赛日积分；day_index<=1 时取首段签表 S0。"""
-    if day_index <= 1:
-        row = db.scalar(
-            select(TournamentDay).where(
-                TournamentDay.tournament_id == tournament_id,
-                TournamentDay.t == 1,
-            )
-        )
-        if row:
-            import re
-
-            m = re.search(r"S0=(\d+(?:\.\d+)?)", row.note or "")
-            if m:
-                return float(m.group(1))
-        tour = db.get(Tournament, tournament_id)
-        if tour:
-            try:
-                ladder = json.loads(tour.score_ladder_json or "[]")
-            except json.JSONDecodeError:
-                ladder = []
-            if ladder:
-                return float(ladder[0] or 0)
-        return 0.0
-    return _day_points(db, tournament_id, day_index - 1)
+    """上一比赛日积分；资格赛与正赛分轨，首日取该签表 S0。"""
+    want_qual = _day_is_qual(db, tournament_id, day_index)
+    return _prev_same_track_points(
+        db, tournament_id, day_index, want_qual=want_qual
+    )
 
 
 def _day_prize(db: Session, tournament_id: str, day_index: int) -> float:
@@ -99,7 +80,7 @@ def day_survived_gets_prize(
     revive_out_day: Optional[int],
     day_index: int,
 ) -> bool:
-    """规则 §7：仅当日幸存可分钱；复活当日及之后不再分。"""
+    """旧规则：仅当日幸存可分钱；复活当日及之后不再分。"""
     if (outcome or "") != "survived":
         return False
     if revive_used and revive_out_day is not None and int(day_index) >= int(revive_out_day):
@@ -128,23 +109,62 @@ def recompute_tournament_prizes(db: Session, tournament_id: str) -> List[dict]:
     for r in results:
         by_day.setdefault(int(r.day_index), []).append(r)
 
+    from app.domain.prize_pool import (
+        day_prize_pot_coins,
+        entry_gets_day_prize,
+        is_track_first_day,
+        load_pap_prizes,
+    )
+
+    days = list(
+        db.scalars(
+            select(TournamentDay)
+            .where(TournamentDay.tournament_id == tournament_id)
+            .order_by(TournamentDay.t.asc())
+        )
+    )
+    pap_prizes = load_pap_prizes(db, tournament_id, discipline="singles")
+
     paid: List[dict] = []
     for day_i in sorted(by_day):
-        pot = _day_prize(db, tournament_id, day_i)
+        new_pot = (
+            day_prize_pot_coins(
+                db,
+                tournament_id,
+                day_i,
+                days=days,
+                prizes=pap_prizes,
+                discipline="singles",
+            )
+            if pap_prizes
+            else None
+        )
+        pot = float(new_pot) if new_pot is not None else _day_prize(db, tournament_id, day_i)
         if pot <= 0:
             continue
+        first_day = bool(new_pot is not None and is_track_first_day(days, day_i))
         eligible: List[Entry] = []
         seen: set[str] = set()
         for r in by_day[day_i]:
             e = by_id.get(r.entry_id)
             if not e or e.id in seen:
                 continue
-            if not day_survived_gets_prize(
-                outcome=r.outcome,
-                revive_used=bool(e.revive_used),
-                revive_out_day=e.revive_out_day,
-                day_index=day_i,
-            ):
+            if new_pot is not None:
+                ok = entry_gets_day_prize(
+                    outcome=r.outcome,
+                    first_day=first_day,
+                    revive_used=bool(e.revive_used),
+                    revive_out_day=e.revive_out_day,
+                    day_index=day_i,
+                )
+            else:
+                ok = day_survived_gets_prize(
+                    outcome=r.outcome,
+                    revive_used=bool(e.revive_used),
+                    revive_out_day=e.revive_out_day,
+                    day_index=day_i,
+                )
+            if not ok:
                 continue
             seen.add(e.id)
             eligible.append(e)
@@ -311,35 +331,36 @@ def _is_bye_pid(pid: str) -> bool:
     return (not p) or ("bye" in p)
 
 
+def _entry_day_pick_matches(db: Session, entry: Entry, day_index: int) -> List[Match]:
+    """该玩家当日可选用的单打场次（资格赛/正赛分轨）。"""
+    matches = [
+        m
+        for m in db.scalars(
+            select(Match).where(Match.tournament_id == entry.tournament_id)
+        )
+        if (m.discipline or "singles").lower() != "doubles"
+    ]
+    from app.domain.match_schedule import matches_for_entry_on_day
+
+    return matches_for_entry_on_day(
+        matches,
+        entry_draw=entry.draw or "main",
+        day_index=day_index,
+        day_is_qual=_day_is_qual(db, entry.tournament_id, day_index),
+    )
+
+
+def _day_pick_matches_all_finished(db: Session, entry: Entry, day_index: int) -> bool:
+    """当日该签表场次均已完赛，错过选人窗口。"""
+    matches = _entry_day_pick_matches(db, entry, day_index)
+    if not matches:
+        return False
+    return all((m.status or "") == "finished" for m in matches)
+
+
 def _day_players_all_consumed(db: Session, entry: Entry, day_index: int) -> bool:
     """当日出战球员是否全部在消耗池（规则 §3.4 无人可选）。"""
-    matches = list(
-        db.scalars(
-            select(Match).where(
-                Match.tournament_id == entry.tournament_id,
-                Match.day_index == day_index,
-            )
-        )
-    )
-    matches = [m for m in matches if (m.discipline or "singles").lower() != "doubles"]
-    from app.domain.official_ladder import is_qual_round_label
-
-    draw = (entry.draw or "main").lower()
-    filtered = []
-    for m in matches:
-        hint = (m.start_hint or "").strip()
-        is_q = (
-            hint.startswith("资格赛")
-            or is_qual_round_label(hint)
-            or "-QS-" in (m.id or "").upper()
-        )
-        if draw == "qual":
-            if is_q or not _day_is_qual(db, entry.tournament_id, day_index):
-                filtered.append(m)
-        elif not is_q:
-            filtered.append(m)
-    if not filtered:
-        filtered = matches
+    filtered = _entry_day_pick_matches(db, entry, day_index)
     pids = []
     for m in filtered:
         for pid in (m.player_a_id, m.player_b_id):
@@ -376,6 +397,7 @@ def _advance_survived_entry(db: Session, entry: Entry, settle_day: int) -> Optio
     if is_q and not _day_is_qual(db, entry.tournament_id, int(next_day)):
         _clear_consumed_for_entry(db, entry.id)
     entry.day_index = int(next_day)
+    db.flush()
     return int(next_day)
 
 
@@ -388,7 +410,7 @@ def settle_entry_day(db: Session, entry: Entry, *, source: str = "settle") -> Op
     existing = db.scalar(
         select(DayResult).where(DayResult.entry_id == entry.id, DayResult.day_index == settle_day)
     )
-    if existing and existing.outcome in ("survived", "eliminated", "revived"):
+    if existing and existing.outcome in ("survived", "eliminated", "revived", "withdrawn"):
         advanced = None
         if existing.outcome == "survived" and entry.status == "alive":
             advanced = _advance_survived_entry(db, entry, settle_day)
@@ -404,6 +426,54 @@ def settle_entry_day(db: Session, entry: Entry, *, source: str = "settle") -> Op
     pick = db.scalar(
         select(DailyPick).where(DailyPick.entry_id == entry.id, DailyPick.day_index == settle_day)
     )
+
+    # 首日轮空：无需选人，自动幸存（若已提交选人则按选人结算）
+    if not pick and bool(getattr(entry, "has_day1_bye", False)):
+        from app.domain.match_schedule import first_day_index_for_draw
+
+        first_day = first_day_index_for_draw(
+            db, entry.tournament_id, draw=entry.draw or "main"
+        )
+        if int(settle_day) == int(first_day):
+            now = int(time.time() * 1000)
+            day_s = _day_points(db, entry.tournament_id, settle_day)
+            outcome = "survived"
+            is_q = _day_is_qual(db, entry.tournament_id, settle_day)
+            if existing:
+                result = existing
+            else:
+                result = DayResult(entry_id=entry.id, day_index=settle_day)
+                db.add(result)
+            result.outcome = outcome
+            result.effective_match_id = ""
+            result.effective_player_id = ""
+            result.effective_player_name = "轮空"
+            result.points = day_s
+            result.settled_at_ms = now
+            result.source = source
+            db.flush()
+            qual_pts, main_pts = _track_points_from_results(db, entry)
+            if is_q:
+                qual_pts = day_s
+            else:
+                main_pts = day_s
+            points = qual_pts + main_pts
+            message = (
+                f"首日轮空，幸存第 {settle_day} 日"
+                f"（{'资格赛' if is_q else '正赛'} {day_s:g}，本站合计 {points:g}）"
+            )
+            result.message = message
+            entry.tournament_points = points
+            _advance_survived_entry(db, entry, settle_day)
+            return {
+                "entryId": entry.id,
+                "dayIndex": settle_day,
+                "outcome": outcome,
+                "points": points,
+                "message": message,
+                "effectivePlayer": "轮空",
+                "bye": True,
+            }
     if not pick:
         if _day_players_all_consumed(db, entry, settle_day):
             scored = forced_suicide_station_points(db, entry, settle_day)
@@ -437,6 +507,33 @@ def settle_entry_day(db: Session, entry: Entry, *, source: str = "settle") -> Op
                 "points": points,
                 "message": message,
             }
+        if _day_pick_matches_all_finished(db, entry, settle_day):
+            now = int(time.time() * 1000)
+            outcome = "withdrawn"
+            points = float(entry.tournament_points or 0)
+            message = f"第 {settle_day} 日未提交选人，已退赛"
+            if existing:
+                result = existing
+            else:
+                result = DayResult(entry_id=entry.id, day_index=settle_day)
+                db.add(result)
+            result.outcome = outcome
+            result.effective_match_id = ""
+            result.effective_player_id = ""
+            result.effective_player_name = ""
+            result.points = points
+            result.message = message
+            result.settled_at_ms = now
+            result.source = source
+            entry.status = "withdrawn"
+            db.flush()
+            return {
+                "entryId": entry.id,
+                "dayIndex": settle_day,
+                "outcome": outcome,
+                "points": points,
+                "message": message,
+            }
         return {
             "entryId": entry.id,
             "dayIndex": settle_day,
@@ -444,22 +541,27 @@ def settle_entry_day(db: Session, entry: Entry, *, source: str = "settle") -> Op
             "message": "未提交选人，暂不结算",
         }
 
-    match = db.get(Match, pick.main_match_id)
-    if not match:
-        return None
-    if match.status != "finished" or not match.winner_player_id:
+    from app.domain.pick_resolution import resolve_singles_effective
+
+    main_match = db.get(Match, pick.main_match_id)
+    alt_match = db.get(Match, pick.alt_match_id) if pick.alt_match_id else None
+    effective, pending = resolve_singles_effective(pick, main_match, alt_match)
+    if pending:
         return {
             "entryId": entry.id,
             "dayIndex": settle_day,
             "outcome": "pending",
-            "message": "主选比赛尚未完赛",
+            "message": pending,
         }
+    if not effective:
+        return None
 
-    effective_player = pick.main_player_id
-    effective_match = match
-    won = match.winner_player_id == effective_player
+    effective_player = effective.player_id
+    effective_match = effective.match
+    won = effective_match.winner_player_id == effective_player
     now = int(time.time() * 1000)
-    name = _player_name(match, effective_player)
+    name = _player_name(effective_match, effective_player)
+    label = "备选" if effective.used_alt else "主选"
 
     if won:
         day_s = _day_points(db, entry.tournament_id, settle_day)
@@ -480,7 +582,6 @@ def settle_entry_day(db: Session, entry: Entry, *, source: str = "settle") -> Op
                     note=f"第 {settle_day} 日幸存消耗",
                 )
             )
-        # 先写入当日结果，再汇总资格赛+正赛
         if existing:
             result = existing
         else:
@@ -502,9 +603,11 @@ def settle_entry_day(db: Session, entry: Entry, *, source: str = "settle") -> Op
             main_pts = day_s
         points = qual_pts + main_pts
         message = (
-            f"主选 {name} 获胜，幸存第 {settle_day} 日"
+            f"{label} {name} 获胜，幸存第 {settle_day} 日"
             f"（{'资格赛' if is_q else '正赛'} {day_s:g}，本站合计 {points:g}）"
         )
+        if effective.used_alt:
+            message = f"{effective.reason} · " + message
         result.message = message
         entry.tournament_points = points
         _advance_survived_entry(db, entry, settle_day)
@@ -516,11 +619,14 @@ def settle_entry_day(db: Session, entry: Entry, *, source: str = "settle") -> Op
             "points": points,
             "message": message,
             "effectivePlayer": name,
+            "usedAlt": effective.used_alt,
         }
     else:
         points = _elim_points(db, entry, settle_day)
         outcome = "eliminated"
-        message = f"主选 {name} 落败，出局（本站分 {points}）"
+        message = f"{label} {name} 落败，出局（本站分 {points}）"
+        if effective.used_alt:
+            message = f"{effective.reason} · " + message
         entry.status = "eliminated"
         entry.tournament_points = points
 
@@ -547,10 +653,29 @@ def settle_entry_day(db: Session, entry: Entry, *, source: str = "settle") -> Op
         "points": points,
         "message": message,
         "effectivePlayer": name,
+        "usedAlt": effective.used_alt,
     }
 
 
 def settle_finished_matches(db: Session, tournament_id: Optional[str] = None) -> List[dict]:
+    # 开放选人站等：结算前按排名补发尚未发放的首日轮空
+    try:
+        from app.domain.bye_ops import grant_doubles_day1_byes, grant_singles_day1_byes
+
+        if tournament_id:
+            grant_singles_day1_byes(db, tournament_id)
+            grant_doubles_day1_byes(db, tournament_id)
+        else:
+            tids = {
+                tid
+                for tid in db.scalars(select(Entry.tournament_id).where(Entry.status == "alive"))
+            }
+            for tid in tids:
+                grant_singles_day1_byes(db, tid)
+                grant_doubles_day1_byes(db, tid)
+    except Exception:
+        pass
+
     q = select(Entry).where(Entry.status == "alive")
     if tournament_id:
         q = q.where(Entry.tournament_id == tournament_id)
@@ -559,7 +684,11 @@ def settle_finished_matches(db: Session, tournament_id: Optional[str] = None) ->
     touched_tours: set[str] = set()
     for entry in entries:
         row = settle_entry_day(db, entry, source="auto")
-        if row and not row.get("skipped") and row.get("outcome") in ("survived", "eliminated"):
+        if row and not row.get("skipped") and row.get("outcome") in (
+            "survived",
+            "eliminated",
+            "withdrawn",
+        ):
             rows.append(row)
             touched_tours.add(entry.tournament_id)
     for tid in touched_tours:

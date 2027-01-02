@@ -23,6 +23,7 @@ from app.crawl.live_tennis_draw import (
     resolve_live_status,
     section_for_tour,
 )
+from app.domain.match_pick_lock import match_scoreboard_moved
 from app.domain.settlement import settle_finished_matches
 from app.domain.players import player_world_rank
 from app.models import Entry, Match, Tournament, TournamentDay
@@ -48,15 +49,45 @@ SEED_TOURNAMENT_IDS = frozenset(
 )
 
 
-def format_start_texts(unix: Optional[int]) -> dict:
+def format_start_texts(unix: Optional[int], tz: Optional[object] = None) -> dict:
     if not unix:
         return {"startAtText": "", "startAtLocal": ""}
+    from app.domain.play_day import _zone
+
     et = datetime.fromtimestamp(int(unix), tz=ZoneInfo("America/New_York"))
-    cn = datetime.fromtimestamp(int(unix), tz=ZoneInfo("Asia/Shanghai"))
+    local = datetime.fromtimestamp(int(unix), tz=_zone(tz))
     return {
         "startAtText": f"{et.month}/{et.day} {et:%H:%M} 美东",
-        "startAtLocal": f"{cn.month}/{cn.day} {cn:%H:%M}",
+        "startAtLocal": f"{local.month}/{local.day} {local:%H:%M}",
     }
+
+
+def format_cn_date(value: Optional[date]) -> str:
+    if not value:
+        return ""
+    return f"{value.month}月{value.day}日"
+
+
+def match_local_date(m: Match) -> Optional[date]:
+    from app.domain.play_day import match_play_date
+
+    return match_play_date(m)
+
+
+def pick_date_label(matches: Sequence[Match], fallback: Optional[date] = None) -> tuple[str, str]:
+    dates = sorted({d for d in (match_local_date(m) for m in matches) if d})
+    if not dates and fallback:
+        dates = [fallback]
+    if not dates:
+        return "", ""
+    labels = [format_cn_date(d) for d in dates]
+    if len(labels) == 1:
+        text = labels[0]
+    elif len(labels) == 2:
+        text = f"{labels[0]}、{labels[1]}"
+    else:
+        text = f"{labels[0]}–{labels[-1]}"
+    return text, dates[0].isoformat()
 
 
 def _unfinished_match_count(db: Session, tournament_id: str) -> int:
@@ -66,6 +97,26 @@ def _unfinished_match_count(db: Session, tournament_id: str) -> int:
         for m in matches
         if is_displayable_match(m) and (m.status or "") != "finished"
     )
+
+
+def tournament_has_started_play(db: Session, tournament_id: str) -> bool:
+    """资格赛可能早于赛历 start_date 开打。比分板动过即可结算。"""
+    for m in db.scalars(select(Match).where(Match.tournament_id == tournament_id)):
+        if (m.discipline or "singles").lower() == "doubles":
+            continue
+        if (m.status or "") in ("in_progress", "finished"):
+            return True
+        if (m.score_text or "").strip() or m.winner_player_id:
+            return True
+    return False
+
+
+def tournament_should_settle(db: Session, t: Optional[Tournament]) -> bool:
+    if not t:
+        return False
+    if tournament_is_live(t):
+        return True
+    return tournament_has_started_play(db, t.id)
 
 
 def tournament_is_live(t: Tournament, *, today: Optional[date] = None) -> bool:
@@ -222,7 +273,9 @@ def live_match_payload(m: Match, *, round_label: str = "") -> dict:
     from app.domain.players import enrich_player
 
     unix = int((getattr(m, "start_at_ms", 0) or 0) / 1000) or None
-    times = format_start_texts(unix)
+    from app.domain.venue_tz import tz_for_match
+
+    times = format_start_texts(unix, tz_for_match(m))
     status = m.status or "scheduled"
     score = format_qiu_score(m.score_text or "") or (m.score_text or "")
     return {
@@ -234,6 +287,7 @@ def live_match_payload(m: Match, *, round_label: str = "") -> dict:
         "startHint": m.start_hint or "",
         "scoreText": score,
         "winnerPlayerId": m.winner_player_id,
+        "pickClosed": match_scoreboard_moved(m),
         "source": m.source or "",
         "lastSyncedAt": m.last_synced_at_ms or 0,
         "startAtMs": getattr(m, "start_at_ms", 0) or 0,
@@ -242,6 +296,64 @@ def live_match_payload(m: Match, *, round_label: str = "") -> dict:
         "players": [
             enrich_player(m.player_a_id, m.player_a_name, m.player_a_rank),
             enrich_player(m.player_b_id, m.player_b_name, m.player_b_rank),
+        ],
+    }
+
+
+def live_doubles_match_payload(m: Match, *, round_label: str = "") -> dict:
+    unix = int((getattr(m, "start_at_ms", 0) or 0) / 1000) or None
+    from app.domain.venue_tz import tz_for_match
+
+    times = format_start_texts(unix, tz_for_match(m))
+    status = m.status or "scheduled"
+    score = format_qiu_score(m.score_text or "") or (m.score_text or "")
+
+    def side(p1_id, p1_name, p1_rank, p2_id, p2_name, team_id):
+        return {
+            "teamId": team_id or "",
+            "player1": {"id": p1_id, "name": p1_name, "rank": p1_rank},
+            "player2": {"id": p2_id or "", "name": p2_name or ""} if p2_id or p2_name else None,
+            "label": f"{p1_name}" + (f" / {p2_name}" if p2_name else ""),
+        }
+
+    team_a = side(
+        m.player_a_id,
+        m.player_a_name,
+        m.player_a_rank,
+        m.player_a2_id,
+        m.player_a2_name,
+        m.team_a_id,
+    )
+    team_b = side(
+        m.player_b_id,
+        m.player_b_name,
+        m.player_b_rank,
+        m.player_b2_id,
+        m.player_b2_name,
+        m.team_b_id,
+    )
+    return {
+        "id": m.id,
+        "dayIndex": m.day_index,
+        "court": m.court or "",
+        "status": status,
+        "statusText": STATUS_LABEL.get(status, status),
+        "startHint": m.start_hint or "",
+        "scoreText": score,
+        "winnerTeamId": m.winner_team_id,
+        "winnerPlayerId": m.winner_team_id,
+        "pickClosed": match_scoreboard_moved(m),
+        "discipline": "doubles",
+        "source": m.source or "",
+        "lastSyncedAt": m.last_synced_at_ms or 0,
+        "startAtMs": getattr(m, "start_at_ms", 0) or 0,
+        "roundLabel": round_label,
+        **times,
+        "teamA": team_a,
+        "teamB": team_b,
+        "players": [
+            {"id": team_a["teamId"] or m.player_a_id, "name": team_a["label"]},
+            {"id": team_b["teamId"] or m.player_b_id, "name": team_b["label"]},
         ],
     }
 
@@ -298,7 +410,7 @@ def apply_live_qiu_matches(
     if disc == "doubles":
         day_map = _assign_doubles_day_indices(qiu_matches)
     else:
-        day_map = _assign_day_indices(days, qiu_matches) if days else {}
+        day_map = _assign_day_indices(days, qiu_matches, level=t.level or "250")
     now = int(time.time() * 1000)
     now_unix = time.time()
     updated = inserted = 0
@@ -384,6 +496,9 @@ def apply_live_qiu_matches(
                 row.court = qm.court
             if start_ms:
                 row.start_at_ms = start_ms
+            mapped_day = day_map.get(qm.competition_id)
+            if mapped_day:
+                row.day_index = int(mapped_day)
             if qm.round_abbr:
                 row.start_hint = qm.round_abbr
             if qm.player_a_name and not is_placeholder_name(qm.player_a_name):
@@ -397,10 +512,13 @@ def apply_live_qiu_matches(
             row.source = REAL_MATCH_SOURCE
             row.last_synced_at_ms = now
             updated += 1
-        if status in ("in_progress", "finished"):
+        if match_scoreboard_moved(row) or status in ("in_progress", "finished"):
             _lock_picks_for_match(db, row.id)
 
     db.flush()
+    from app.domain.play_day import align_calendar_days
+
+    align_calendar_days(db, t.id)
 
     unfinished = False
     live_rows = [
@@ -443,6 +561,9 @@ def refresh_tournament_live(
     t = db.get(Tournament, tournament_id)
     if not t:
         return {"ok": False, "error": "赛事不存在", "tournamentId": tournament_id}
+    from app.domain.venue_tz import remember_schedule_dates, remember_tournament_tz
+
+    remember_tournament_tz(t)
 
     from app.domain.tournament_replay import find_season_event_for_tournament, resolve_qiu_draw_id
 
@@ -460,6 +581,8 @@ def refresh_tournament_live(
             section=section_for_tour(t.tour or "ATP"),
             include_qualifying=True,
             html=html,
+            city=t.city or "",
+            tournament_name=t.name or "",
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("live fetch failed %s: %s", tournament_id, exc)
@@ -473,9 +596,40 @@ def refresh_tournament_live(
             tour=t.tour or "ATP",
             section=doubles_section_for_tour(t.tour or "ATP"),
             html=html,
+            city=t.city or "",
+            tournament_name=t.name or "",
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("live doubles fetch failed %s: %s", tournament_id, exc)
+
+    raw_qiu = list(qiu)
+    raw_doubles = list(doubles)
+    qiu = [m for m in qiu if qiu_match_is_ready(m)]
+    doubles = [m for m in doubles if qiu_match_is_ready(m)]
+    try:
+        from app.domain.bye_ops import sync_and_grant_day1_byes
+
+        sync_and_grant_day1_byes(db, t, singles=raw_qiu, doubles=raw_doubles)
+    except Exception:
+        logger.exception("day1 bye sync failed %s", tournament_id)
+    remember_schedule_dates(
+        t.id,
+        {
+            int(m.start_at_unix): m.match_date
+            for m in list(qiu) + list(doubles)
+            if m.start_at_unix and m.match_date
+        },
+    )
+    if not qiu and not doubles:
+        db.commit()
+        return {
+            "ok": True,
+            "skipped": "draw_not_ready",
+            "tournamentId": t.id,
+            "drawId": draw_id,
+            "fetched": 0,
+            "fetchedDoubles": 0,
+        }
 
     days = list(
         db.scalars(
@@ -485,26 +639,39 @@ def refresh_tournament_live(
         )
     )
     from app.domain.match_schedule import schedule_needs_qual_realign
+    from app.domain.play_day import align_calendar_days
     from app.domain.tournament_replay import realign_schedule_from_qiu_matches, upsert_matches_from_qiu
 
-    if schedule_needs_qual_realign(days, qiu):
-        realign_schedule_from_qiu_matches(
-            db,
-            t,
-            qiu,
-            season_event=ev,
-            draw_id=draw_id,
-            year=year,
-        )
-        applied = upsert_matches_from_qiu(db, t, qiu, replace=True, discipline="singles")
-    else:
-        applied = apply_live_qiu_matches(db, t, qiu, discipline="singles")
+    existing = list(db.scalars(select(Match).where(Match.tournament_id == t.id)))
+    has_real_singles = any(
+        is_displayable_match(m) and (m.discipline or "singles").lower() != "doubles"
+        for m in existing
+    )
+    applied: dict = {"updated": 0, "inserted": 0}
+    if qiu:
+        needs_realign = schedule_needs_qual_realign(days, qiu)
+        # 已有真实签表时只补资格赛日，避免整表替换冲掉进行中的选人
+        if needs_realign and not has_real_singles:
+            realign_schedule_from_qiu_matches(
+                db,
+                t,
+                qiu,
+                season_event=ev,
+                draw_id=draw_id,
+                year=year,
+            )
+        if (needs_realign and not has_real_singles) or not has_real_singles:
+            applied = upsert_matches_from_qiu(db, t, qiu, replace=True, discipline="singles")
+        else:
+            applied = apply_live_qiu_matches(db, t, qiu, discipline="singles")
 
     doubles_applied: dict = {"updated": 0, "inserted": 0}
     if doubles:
         doubles_applied = apply_live_qiu_matches(db, t, doubles, discipline="doubles")
+    align_calendar_days(db, t.id)
     settled: list = []
-    if settle:
+    live_now = tournament_is_live(t)
+    if settle and (live_now or tournament_has_started_play(db, t.id)):
         settled = settle_finished_matches(db, tournament_id=t.id)
     else:
         db.commit()
@@ -518,6 +685,44 @@ def refresh_tournament_live(
         "doublesApplied": doubles_applied,
         "settled": len(settled) if isinstance(settled, list) else 0,
     }
+
+
+DRAW_WATCH_DAYS_BEFORE = 5
+
+
+def tournament_in_draw_watch(t: Tournament, *, today: Optional[date] = None) -> bool:
+    """正赛开赛前 5 天开始盯签表。"""
+    today = today or date.today()
+    if not t or t.id in SEED_TOURNAMENT_IDS:
+        return False
+    if not t.start_date:
+        return False
+    if t.end_date and today > t.end_date + timedelta(days=4):
+        return False
+    watch_from = t.start_date - timedelta(days=DRAW_WATCH_DAYS_BEFORE)
+    watch_until = t.end_date or t.start_date
+    return watch_from <= today <= watch_until
+
+
+def list_draw_watch_tournaments(db: Session, *, today: Optional[date] = None) -> List[Tournament]:
+    today = today or date.today()
+    return [
+        t
+        for t in db.scalars(select(Tournament))
+        if tournament_in_draw_watch(t, today=today)
+    ]
+
+
+def list_poll_tournaments(db: Session, *, today: Optional[date] = None) -> List[Tournament]:
+    today = today or date.today()
+    seen: set[str] = set()
+    out: List[Tournament] = []
+    for t in list_live_tournaments(db, today=today) + list_draw_watch_tournaments(db, today=today):
+        if t.id in seen:
+            continue
+        seen.add(t.id)
+        out.append(t)
+    return out
 
 
 def list_live_tournaments(db: Session, *, today: Optional[date] = None) -> List[Tournament]:
@@ -571,13 +776,60 @@ def current_week_id_set(db: Session, *, today: Optional[date] = None) -> set:
 
 def refresh_all_live(db: Session) -> dict:
     rows = []
-    for t in list_live_tournaments(db):
-        rows.append(refresh_tournament_live(db, t.id, min_interval_sec=15, settle=True))
+    for t in list_poll_tournaments(db):
+        live_now = tournament_is_live(t)
+        try:
+            rows.append(
+                refresh_tournament_live(
+                    db,
+                    t.id,
+                    min_interval_sec=15 if live_now else 45,
+                    settle=tournament_should_settle(db, t),
+                )
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("live refresh failed %s", t.id)
+            try:
+                db.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+            rows.append({"ok": False, "tournamentId": t.id, "error": str(exc)})
     return {"ok": True, "n": len(rows), "results": rows}
 
 
+def _is_sim_player_name(name: str) -> bool:
+    n = (name or "").strip()
+    return n.startswith("模拟") or n.lower().startswith("sim-")
+
+
+def qiu_match_is_ready(m: object) -> bool:
+    names = [
+        getattr(m, "player_a_name", None),
+        getattr(m, "player_b_name", None),
+        getattr(m, "player_a2_name", None),
+        getattr(m, "player_b2_name", None),
+    ]
+    if any(is_placeholder_name(n) or _is_sim_player_name(n) for n in names if n):
+        return False
+    if not (getattr(m, "player_a_name", None) and getattr(m, "player_b_name", None)):
+        return False
+    if (getattr(m, "player_a_name", "") or "") in ("轮空", "BYE") or (
+        getattr(m, "player_b_name", "") or ""
+    ) in ("轮空", "BYE"):
+        return False
+    return True
+
+
 def is_displayable_match(m: Match) -> bool:
-    if is_placeholder_name(m.player_a_name) or is_placeholder_name(m.player_b_name):
+    if (getattr(m, "source", None) or "").lower() == "sim":
+        return False
+    names = [
+        m.player_a_name,
+        m.player_b_name,
+        getattr(m, "player_a2_name", None),
+        getattr(m, "player_b2_name", None),
+    ]
+    if any(is_placeholder_name(n) or _is_sim_player_name(n) for n in names):
         return False
     if (m.player_a_name or "") in ("轮空", "BYE") or (m.player_b_name or "") in ("轮空", "BYE"):
         return False
@@ -590,15 +842,51 @@ def _qual_day_ids(days: Sequence[TournamentDay]) -> set:
     return {int(d.t) for d in days if is_qual_day(d)}
 
 
+def _displayable_singles(matches: List[Match]) -> List[Match]:
+    return [
+        m
+        for m in matches
+        if is_displayable_match(m)
+        and (getattr(m, "discipline", None) or "singles").lower() != "doubles"
+    ]
+
+
+def _displayable_doubles(matches: List[Match]) -> List[Match]:
+    return [
+        m
+        for m in matches
+        if is_displayable_match(m)
+        and (getattr(m, "discipline", None) or "").lower() == "doubles"
+    ]
+
+
+def _day_payload(days: List[TournamentDay], day_row: Optional[TournamentDay]) -> dict:
+    from app.domain.day_labels import day_label_for
+
+    round_label = day_row.round_label if day_row else ""
+    return {
+        "dayIndex": int(day_row.t) if day_row else 0,
+        "dayLabel": day_label_for(days, int(day_row.t)) if day_row else "",
+        "localDate": day_row.local_date.isoformat() if day_row and day_row.local_date else "",
+        "roundLabel": round_label or "",
+    }
+
+
+def _is_qual_pool_match(m: Match, qual_ids: set) -> bool:
+    from app.domain.match_schedule import is_qual_match_row
+
+    return is_qual_match_row(m) or int(m.day_index or 0) in qual_ids
+
+
 def _pool_for_live(matches: List[Match], days: List[TournamentDay]) -> List[Match]:
     from app.domain.match_schedule import is_qual_match_row
 
-    rows = [
-        m
-        for m in matches
-        if is_displayable_match(m) and (m.discipline or "singles").lower() != "doubles"
-    ]
+    rows = _displayable_singles(matches)
     qual_ids = _qual_day_ids(days)
+    qual = [m for m in rows if _is_qual_pool_match(m, qual_ids)]
+    # 资格赛尚未打完时，观众看到的当前签表也是资格赛
+    if qual and any((m.status or "") != "finished" for m in qual):
+        return qual
     main = [
         m
         for m in rows
@@ -610,49 +898,92 @@ def _pool_for_live(matches: List[Match], days: List[TournamentDay]) -> List[Matc
     return non_qual or rows
 
 
+def qualifying_unfinished(matches: List[Match], days: List[TournamentDay]) -> bool:
+    rows = _displayable_singles(matches)
+    qual_ids = _qual_day_ids(days)
+    qual = [m for m in rows if _is_qual_pool_match(m, qual_ids)]
+    return bool(qual) and any((m.status or "") != "finished" for m in qual)
+
+
+def matches_for_entry_draw(
+    matches: List[Match],
+    days: List[TournamentDay],
+    *,
+    entry_draw: str,
+) -> List[Match]:
+    """按报名签位取可选场次池：资格赛未结束只给资格赛；结束后资格赛选手转入正赛。"""
+    rows = _displayable_singles(matches)
+    qual_ids = _qual_day_ids(days)
+    qual = [m for m in rows if _is_qual_pool_match(m, qual_ids)]
+    main = [m for m in rows if not _is_qual_pool_match(m, qual_ids)]
+    draw = (entry_draw or "main").lower()
+    unfinished_qual = bool(qual) and any((m.status or "") != "finished" for m in qual)
+    if draw == "qual":
+        if unfinished_qual:
+            return qual
+        return main or qual
+    return main
+
+
 def _round_slate(
     matches: List[Match], days: List[TournamentDay], focus: Match
 ) -> Tuple[List[Match], Optional[TournamentDay]]:
-    day_row = next((d for d in days if int(d.t) == int(focus.day_index)), None)
-    label = (day_row.round_label or "") if day_row else ""
-    ids = {int(d.t) for d in days if (d.round_label or "") == label} if label else {int(focus.day_index)}
-    slate = [m for m in matches if int(m.day_index) in ids]
-    slate.sort(key=lambda m: (int(getattr(m, "start_at_ms", 0) or 0) or 10**15, m.id))
-    return slate, day_row
+    from app.domain.play_day import current_play_slate
+
+    return current_play_slate(matches, days, focus)
 
 
 def current_round_matches(
-    matches: List[Match], days: List[TournamentDay]
+    matches: List[Match],
+    days: List[TournamentDay],
+    *,
+    pool: Optional[List[Match]] = None,
 ) -> Tuple[List[Match], Optional[TournamentDay]]:
-    rows = _pool_for_live(matches, days)
-    if not rows:
+    """当前未完成的选人段场次。"""
+    from app.domain.play_day import day_row_for_slate
+
+    rows = pool if pool is not None else _pool_for_live(matches, days)
+    displayable = [m for m in rows if is_displayable_match(m)]
+    if not displayable:
         return [], None
-    in_prog = [m for m in rows if (m.status or "") == "in_progress"]
-    if in_prog:
-        min_day = min(int(m.day_index or 0) for m in in_prog)
-        focus = next(m for m in in_prog if int(m.day_index or 0) == min_day)
-        return _round_slate(rows, days, focus)
-    scheduled = [m for m in rows if (m.status or "") == "scheduled"]
-    if scheduled:
-        min_day = min(int(m.day_index or 0) for m in scheduled)
-        group = [m for m in scheduled if int(m.day_index or 0) == min_day]
-        group.sort(key=lambda m: (int(getattr(m, "start_at_ms", 0) or 0) or 10**15, m.id))
-        return _round_slate(rows, days, group[0])
-    unfinished = [m for m in rows if (m.status or "") != "finished"]
-    if unfinished:
-        focus = min(unfinished, key=lambda m: int(m.day_index or 0))
-        return _round_slate(rows, days, focus)
-    latest = max(rows, key=lambda m: int(m.day_index or 0))
-    return _round_slate(rows, days, latest)
+    unfinished = [m for m in displayable if (m.status or "") != "finished"]
+    focus_pool = unfinished or displayable
+    day_index = min(int(m.day_index or 0) for m in focus_pool if int(m.day_index or 0) > 0) if focus_pool else 0
+    slate = [m for m in displayable if int(m.day_index or 0) == int(day_index)]
+    if not slate:
+        slate = focus_pool
+    day_row = next((d for d in days if int(d.t) == int(day_index)), None)
+    if day_row is None and slate:
+        day_row = day_row_for_slate(days, slate, slate[0])
+    return slate, day_row
+
+
+def current_round_matches_for_draw(
+    matches: List[Match],
+    days: List[TournamentDay],
+    *,
+    entry_draw: str,
+) -> Tuple[List[Match], Optional[TournamentDay]]:
+    pool = matches_for_entry_draw(matches, days, entry_draw=entry_draw)
+    return current_round_matches(matches, days, pool=pool)
 
 
 def build_live_board(db: Session, tournament_id: str, *, refresh: bool = True) -> dict:
     t = db.get(Tournament, tournament_id)
     if not t:
         raise ValueError("赛事不存在")
+    from app.domain.venue_tz import remember_tournament_tz
+
+    remember_tournament_tz(t)
     sync_info: dict = {}
-    if refresh and tournament_is_live(t):
-        sync_info = refresh_tournament_live(db, tournament_id, min_interval_sec=20, settle=True)
+    if refresh and (tournament_is_live(t) or tournament_in_draw_watch(t)):
+        live_now = tournament_is_live(t)
+        sync_info = refresh_tournament_live(
+            db,
+            tournament_id,
+            min_interval_sec=20 if live_now else 45,
+            settle=tournament_should_settle(db, t),
+        )
         db.refresh(t)
     days = list(
         db.scalars(
@@ -665,10 +996,14 @@ def build_live_board(db: Session, tournament_id: str, *, refresh: bool = True) -
         db.scalars(select(Match).where(Match.tournament_id == tournament_id))
     )
     slate, day_row = current_round_matches(matches, days)
-    from app.domain.day_labels import day_label_for
+    doubles_pool = _displayable_doubles(matches)
+    doubles_slate, doubles_day = current_round_matches(
+        matches, days, pool=doubles_pool
+    )
 
     last_sync = max((int(m.last_synced_at_ms or 0) for m in matches), default=0)
     round_label = day_row.round_label if day_row else ""
+    doubles_round = doubles_day.round_label if doubles_day else ""
     return {
         "tournamentId": t.id,
         "name": t.name,
@@ -677,14 +1012,13 @@ def build_live_board(db: Session, tournament_id: str, *, refresh: bool = True) -
         "pollIntervalMs": 20000,
         "lastSyncedAt": last_sync,
         "sync": {k: sync_info.get(k) for k in ("ok", "skipped", "error", "fetched") if k in sync_info},
-        "currentDay": {
-            "dayIndex": int(day_row.t) if day_row else 0,
-            "dayLabel": day_label_for(days, int(day_row.t)) if day_row else "",
-            "localDate": day_row.local_date.isoformat() if day_row and day_row.local_date else "",
-            "roundLabel": round_label or "",
-        },
+        "currentDay": _day_payload(days, day_row),
         "matches": [live_match_payload(m, round_label=round_label) for m in slate],
         "inProgress": sum(1 for m in slate if m.status == "in_progress"),
         "finished": sum(1 for m in slate if m.status == "finished"),
         "scheduled": sum(1 for m in slate if m.status == "scheduled"),
+        "doublesDay": _day_payload(days, doubles_day),
+        "doublesMatches": [
+            live_doubles_match_payload(m, round_label=doubles_round) for m in doubles_slate
+        ],
     }

@@ -133,6 +133,10 @@ def _ensure_sqlite_columns() -> None:
             "doubles_score_ladder_json": "ALTER TABLE tournaments ADD COLUMN doubles_score_ladder_json TEXT DEFAULT '[]'",
             "doubles_prize_ladder_json": "ALTER TABLE tournaments ADD COLUMN doubles_prize_ladder_json TEXT DEFAULT '[]'",
             "doubles_bye_n": "ALTER TABLE tournaments ADD COLUMN doubles_bye_n INTEGER DEFAULT 0",
+            "qual_bye_n": "ALTER TABLE tournaments ADD COLUMN qual_bye_n INTEGER DEFAULT 0",
+            "main_draw_size": "ALTER TABLE tournaments ADD COLUMN main_draw_size INTEGER DEFAULT 0",
+            "qual_draw_size": "ALTER TABLE tournaments ADD COLUMN qual_draw_size INTEGER DEFAULT 0",
+            "doubles_draw_size": "ALTER TABLE tournaments ADD COLUMN doubles_draw_size INTEGER DEFAULT 0",
         }
         for name, ddl in tour_alters.items():
             if name not in tour_cols:
@@ -245,6 +249,14 @@ def on_startup() -> None:
         cleanup_demo_tournament(db)
         ensure_toronto_matches(db)
         ensure_washington_500(db)
+        try:
+            from app.domain.bye_ops import enforce_player_bye_policy
+
+            enforce_player_bye_policy(db)
+            db.commit()
+        except Exception:
+            db.rollback()
+            logging.getLogger(__name__).exception("bye policy failed")
         # 不在启动时自动创建演示账号；管理台登录时再 ensure_demo_user
     finally:
         db.close()

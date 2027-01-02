@@ -118,6 +118,7 @@ def test_first_main_day_index_from_tournament_days():
         )
         db.commit()
         assert first_day_index_for_draw(db, t.id, draw="main") == 3
+        assert first_day_index_for_draw(db, t.id, draw="qual") == 1
         assert day_label_for(
             db.scalars(
                 __import__("sqlalchemy").select(TournamentDay).where(
@@ -126,3 +127,62 @@ def test_first_main_day_index_from_tournament_days():
             ).all(),
             3,
         ) == "D1"
+
+
+def test_main_draw_does_not_start_on_qual_only_schedule():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from app.core.db import Base
+    from app.models import Match, Tournament, TournamentDay
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        t = Tournament(
+            id="t-qual-only",
+            name="QualOnly",
+            tour="WTA",
+            level="500",
+            city="",
+            surface="Hard",
+            capacity=32,
+            status="upcoming",
+            status_label="",
+            start_date=date(2027, 1, 4),
+            end_date=date(2027, 1, 10),
+            days=1,
+            slot_id="s1",
+            candidate_capacity=0,
+            blurb="",
+        )
+        db.add(t)
+        db.add(
+            TournamentDay(
+                tournament_id=t.id,
+                t=1,
+                local_date=date(2027, 1, 1),
+                round_label="Q1",
+                s_points=10.0,
+                p_prize=100.0,
+                note="",
+            )
+        )
+        db.add(
+            Match(
+                id="m-q1",
+                tournament_id=t.id,
+                day_index=1,
+                court="",
+                status="scheduled",
+                start_hint="资格赛第一轮",
+                player_a_id="a",
+                player_a_name="A",
+                player_b_id="b",
+                player_b_name="B",
+                source="live_tennis",
+            )
+        )
+        db.commit()
+        assert first_day_index_for_draw(db, t.id, draw="qual") == 1
+        assert first_day_index_for_draw(db, t.id, draw="main") == 2

@@ -68,7 +68,8 @@ export const Auth = {
 
 export const Admin = {
   overview: () => api('/admin/overview'),
-  users: (q = '') => api(`/admin/users?q=${encodeURIComponent(q || '')}`),
+  users: (q = '', limit = 200) =>
+    api(`/admin/users?q=${encodeURIComponent(q || '')}&limit=${encodeURIComponent(limit)}`),
   user: (id) => api(`/admin/users/${id}`),
   patchUser: (id, body) =>
     api(`/admin/users/${id}`, { method: 'PATCH', body }),

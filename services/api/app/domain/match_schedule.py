@@ -13,12 +13,99 @@ from app.models import Match, TournamentDay
 
 
 def is_qual_match_row(m: Match) -> bool:
-    hint = (m.start_hint or "").strip()
+    hint = (getattr(m, "start_hint", None) or "").strip()
     if hint.startswith("资格赛"):
         return True
     if is_qual_round_label(hint):
         return True
-    return "-QS-" in (m.id or "").upper()
+    mid = (getattr(m, "id", None) or "").upper()
+    return "-QS-" in mid or "-PS-" in mid
+
+
+_QUAL_HINT_ROUNDS = {
+    "资格赛第一轮": "Q1",
+    "资格赛第1轮": "Q1",
+    "资格赛第二轮": "Q2",
+    "资格赛第2轮": "Q2",
+    "资格赛第三轮": "Q3",
+    "资格赛第3轮": "Q3",
+    "资格赛第四轮": "Q4",
+    "资格赛第4轮": "Q4",
+}
+
+
+def infer_match_round_label(m: Match, fallback: str = "") -> str:
+    hint = (getattr(m, "start_hint", None) or "").strip()
+    if hint in _QUAL_HINT_ROUNDS:
+        return _QUAL_HINT_ROUNDS[hint]
+    up = hint.upper()
+    if up in ("Q1", "Q2", "Q3", "Q4"):
+        return up
+    if is_qual_round_label(hint):
+        return up or "Q1"
+    fb = (fallback or "").strip()
+    if fb and not fb.upper().startswith("D"):
+        return fb
+    if hint and hint not in ("未开赛", "即将开始"):
+        return hint
+    return fb
+
+
+def entry_can_pick_match(entry_draw: str, match: Match, *, day_is_qual: bool = False) -> bool:
+    """资格赛场次仅资格赛选手可选用；正赛场次正赛与晋级资格赛选手均可选。"""
+    draw = (entry_draw or "main").lower()
+    is_q = is_qual_match_row(match) or bool(day_is_qual)
+    if is_q:
+        return draw == "qual"
+    return draw in ("main", "qual", "")
+
+
+def filter_pick_matches_for_draw(
+    matches: Sequence[Match],
+    *,
+    entry_draw: str,
+    day_is_qual: bool = False,
+) -> List[Match]:
+    return [
+        m
+        for m in matches
+        if entry_can_pick_match(entry_draw, m, day_is_qual=day_is_qual)
+    ]
+
+
+def qualifying_matches_unfinished(matches: Sequence[Match]) -> bool:
+    quals = [m for m in matches if is_qual_match_row(m)]
+    return bool(quals) and any((getattr(m, "status", None) or "") != "finished" for m in quals)
+
+
+def matches_for_entry_on_day(
+    matches: Sequence[Match],
+    *,
+    entry_draw: str,
+    day_index: int,
+    day_is_qual: bool = False,
+) -> List[Match]:
+    """同一比赛日里，正赛与资格赛场次分给对应签位。
+
+    资格赛未结束时，资格赛选手只看当天资格赛；正赛选手只看当天正赛。
+    资格赛全部结束后，资格赛签位改看当天正赛。
+    """
+    rows = [
+        m
+        for m in matches
+        if int(getattr(m, "day_index", 0) or 0) == int(day_index)
+        and (getattr(m, "discipline", None) or "singles").lower() != "doubles"
+    ]
+    draw = (entry_draw or "main").lower()
+    qual_on_day = [m for m in rows if is_qual_match_row(m) or bool(day_is_qual)]
+    main_on_day = [m for m in rows if m not in qual_on_day]
+    if draw != "qual":
+        return main_on_day
+    if qual_on_day:
+        return qual_on_day
+    if qualifying_matches_unfinished(matches):
+        return []
+    return main_on_day
 
 
 def _matches_for_tournament(db: Session, tournament_id: str) -> List[Match]:
@@ -87,6 +174,9 @@ def first_day_index_for_draw(
     for di in match_days:
         if day_has_draw_pool(db, tournament_id, di, draw=draw_u):
             return di
+    # 正赛日尚未生成时，不要把正赛签落到资格赛日
+    if draw_u != "qual" and days:
+        return max(int(d.t) for d in days) + 1
     return match_days[0] if match_days else 1
 
 

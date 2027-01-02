@@ -78,6 +78,10 @@ class Tournament(Base):
     doubles_score_ladder_json: Mapped[str] = mapped_column(Text, default="[]")
     doubles_prize_ladder_json: Mapped[str] = mapped_column(Text, default="[]")
     doubles_bye_n: Mapped[int] = mapped_column(Integer, default=0)
+    qual_bye_n: Mapped[int] = mapped_column(Integer, default=0)
+    main_draw_size: Mapped[int] = mapped_column(Integer, default=0)
+    qual_draw_size: Mapped[int] = mapped_column(Integer, default=0)
+    doubles_draw_size: Mapped[int] = mapped_column(Integer, default=0)
 
     slot: Mapped[CalendarSlot] = relationship(back_populates="tournaments")
     day_rows: Mapped[list["TournamentDay"]] = relationship(back_populates="tournament")
@@ -295,7 +299,7 @@ class DayResult(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     entry_id: Mapped[str] = mapped_column(ForeignKey("entries.id"))
     day_index: Mapped[int] = mapped_column(Integer)
-    outcome: Mapped[str] = mapped_column(String(32))  # survived | eliminated | revived
+    outcome: Mapped[str] = mapped_column(String(32))  # survived | eliminated | revived | withdrawn
     effective_match_id: Mapped[str] = mapped_column(String(64), default="")
     effective_player_id: Mapped[str] = mapped_column(String(64), default="")
     effective_player_name: Mapped[str] = mapped_column(String(64), default="")

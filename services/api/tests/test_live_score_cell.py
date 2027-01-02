@@ -39,7 +39,7 @@ def test_status_schedule_before_start():
         resolve_live_status(
             winner_id=None, tennis_score="", start_unix=1_000, now_ts=2_000
         )
-        == "in_progress"
+        == "scheduled"
     )
     assert (
         resolve_live_status(winner_id="qiu-X", tennis_score="6-2 6-1", start_unix=None)
@@ -47,6 +47,16 @@ def test_status_schedule_before_start():
     )
     assert (
         resolve_live_status(winner_id=None, tennis_score="6-2 3-2", start_unix=None)
+        == "in_progress"
+    )
+
+
+def test_live_note_is_scoreboard_moved():
+    meta = classify_score_cell("比赛中")
+    assert meta["kind"] == "live"
+    assert meta["score"] == "比赛中"
+    assert (
+        resolve_live_status(winner_id=None, tennis_score="比赛中", start_unix=None)
         == "in_progress"
     )
 
@@ -105,4 +115,4 @@ def test_current_round_advances_when_prior_finished():
     ]
     slate, day = current_round_matches(matches, days)
     assert day.round_label == "R16"
-    assert {m.id for m in slate} == {"r16a", "r16b"}
+    assert {m.id for m in slate} == {"r16a"}

@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from app.domain.doubles_rules import (
+    RANDOM_PARTNER_ID,
     DoublesMainPick,
     apply_day_points,
     daily_pair_coeff,
     resolve_mutual_pairs,
+    resolve_random_pairs,
     team_station_points,
 )
 
@@ -45,6 +47,26 @@ def test_one_way_both_fail():
     pairs, failed = resolve_mutual_pairs([(1, 2), (3, 4)])
     assert pairs == []
     assert failed == [1, 3]
+
+
+def test_mutual_ignores_random_sentinel():
+    pairs, failed = resolve_mutual_pairs(
+        [(1, 2), (2, 1), (3, RANDOM_PARTNER_ID), (4, RANDOM_PARTNER_ID)]
+    )
+    assert pairs == [(1, 2)]
+    assert failed == []
+
+
+def test_random_pairs_even_and_odd():
+    pairs, leftover = resolve_random_pairs([10, 20, 30, 40], seed=1)
+    assert len(pairs) == 2
+    assert leftover == []
+    flat = {u for p in pairs for u in p}
+    assert flat == {10, 20, 30, 40}
+    pairs2, leftover2 = resolve_random_pairs([1, 2, 3], seed=2)
+    assert len(pairs2) == 1
+    assert len(leftover2) == 1
+    assert set(leftover2) | {u for p in pairs2 for u in p} == {1, 2, 3}
 
 
 def test_personal_vs_team_score_paths():

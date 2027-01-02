@@ -191,12 +191,14 @@ function shell(content, activeTab) {
   const user = getUser();
   const tabs = [
     ['/', '赛历'],
+    ['/pick-day', '选人'],
     ['/shop', '商店'],
     ['/rank', '排名'],
     ['/rules', '规则'],
     ['/mine', '我的'],
   ];
-  const tabActive = activeTab === '/calendar' ? '/' : activeTab;
+  const tabActive =
+    activeTab === '/calendar' ? '/' : activeTab === '/pick' || activeTab === '/doubles-pick' ? '/pick-day' : activeTab;
   return `
   <div class="shell">
     <header class="site-header">
@@ -858,6 +860,90 @@ function boardListHtml(rows) {
     </div>`;
 }
 
+/* ---------- Date pick hub ---------- */
+async function renderPickDay(params = {}) {
+  if (!requireAuth('/pick-day')) return;
+  if (!params._poll) {
+    app.innerHTML = shell(`<div class="panel"><p class="muted">加载选人日期…</p></div>`, '/pick-day');
+  }
+  try {
+    const res = await Api.getPickSlate();
+    if (!res.ok) throw new Error(res.message || '加载失败');
+    const data = res.data || {};
+    const dates = data.dates || [];
+    const selected = params.date || data.defaultDate || (dates[0] && dates[0].date) || '';
+    const current = dates.find((d) => d.date === selected) || dates[0] || null;
+    const boards = current?.boards || [];
+    const html = `
+      <div class="page-head">
+        <div>
+          <h1>选人</h1>
+          <p class="lead">点日期即可看到当天该选的比赛。系统已按各站拆分方案排好场次。</p>
+        </div>
+      </div>
+      <div class="date-strip" id="pick-dates">
+        ${
+          dates.length
+            ? dates
+                .map(
+                  (d) => `
+            <button type="button" class="date-btn${d.date === (current && current.date) ? ' active' : ''}" data-date="${esc(d.date)}">
+              ${esc(d.label || d.date)}
+            </button>`,
+                )
+                .join('')
+            : '<p class="muted">当前没有需要选人的日期。</p>'
+        }
+      </div>
+      ${
+        current
+          ? `<p class="muted" style="margin:12px 0 0">${esc(current.label)} · ${boards.length} 项</p>`
+          : ''
+      }
+      <div class="pick-day-boards" style="margin-top:14px">
+        ${
+          boards
+            .map((b) => {
+              const track = b.kind === 'doubles' ? '双打' : b.draw === 'qual' ? '资格赛' : '正赛';
+              const matches = b.matches || [];
+              const round = b.segmentLabel || b.dayLabel || track;
+              const boardHtml = matches.length
+                ? drawBoardHtml(matches, round)
+                : `<p class="muted">${esc(b.pickBlockedReason || '这一天暂无该段场次')}</p>`;
+              const action =
+                b.canPick === false
+                  ? matches.length
+                    ? `<p class="muted">${esc(b.pickBlockedReason || '当前不能选人')}</p>`
+                    : ''
+                  : `<p style="margin:12px 0 0"><a class="btn" href="${esc(b.href || '#/pick-day')}">提交这场选人</a></p>`;
+              return `
+              <section class="panel pick-day-board">
+                <div class="draw-panel-head">
+                  <div>
+                    <h3>${esc(b.tournamentName || '')} <span class="pill">${esc(b.tour || '')}</span>
+                      <span class="pill">${esc(track)}</span></h3>
+                    <p class="muted">${esc(round)} · ${esc(b.matchCount || matches.length || 0)} 场</p>
+                  </div>
+                </div>
+                ${boardHtml}
+                ${action}
+              </section>`;
+            })
+            .join('') || (current ? '<p class="empty">这一天暂无可选比赛</p>' : '')
+        }
+      </div>`;
+    app.innerHTML = shell(html, '/pick-day');
+    document.getElementById('pick-dates')?.querySelectorAll('[data-date]').forEach((btn) => {
+      btn.addEventListener('click', () => go(`/pick-day?date=${encodeURIComponent(btn.getAttribute('data-date') || '')}`));
+    });
+  } catch (err) {
+    app.innerHTML = shell(
+      `<div class="panel"><p class="error">${esc(err.message)}</p></div>`,
+      '/pick-day',
+    );
+  }
+}
+
 /* ---------- Singles pick ---------- */
 const MATCH_STATUS_ZH = {
   scheduled: '未开赛',
@@ -882,7 +968,7 @@ async function renderPick(params) {
   }
   if (!params._poll) {
     singlesPickDraft = null;
-    app.innerHTML = shell(`<div class="panel"><p class="muted">加载今日选人…</p></div>`, '/');
+    app.innerHTML = shell(`<div class="panel"><p class="muted">加载今日选人…</p></div>`, '/pick-day');
   }
   try {
     const res = await Api.getMatchDay(entryId || undefined, tournamentId || undefined);
@@ -975,7 +1061,7 @@ async function renderPick(params) {
         `
         <div class="page-head">
           <div>
-            <p class="muted" style="margin:0 0 8px"><a href="#/tournament?id=${encodeURIComponent(entry.tournamentId || tournamentId)}">返回赛事</a></p>
+            <p class="muted" style="margin:0 0 8px"><a href="#/pick-day">返回选人日期</a> · <a href="#/tournament?id=${encodeURIComponent(entry.tournamentId || tournamentId)}">返回赛事</a></p>
             <h1>${esc(tourName)}</h1>
             <p class="lead">${esc(pickMeta.lead)}${locked ? ' · 已锁选' : ''}</p>
           </div>
@@ -1046,7 +1132,7 @@ async function renderPick(params) {
           </div>`
           }
         </div>`,
-        '/',
+        '/pick-day',
       );
 
       app.querySelectorAll('.mode-btn').forEach((btn) => {
@@ -1147,8 +1233,8 @@ async function renderPick(params) {
   } catch (err) {
     app.innerHTML = shell(
       `<div class="panel"><p class="error">${esc(err.message)}</p>
-       <p><a href="#/">返回赛历</a></p></div>`,
-      '/',
+       <p><a href="#/pick-day">返回选人日期</a></p></div>`,
+      '/pick-day',
     );
   }
 }
@@ -1268,7 +1354,7 @@ async function renderDoublesPick(params) {
   }
   if (!params._poll) {
     doublesPickDraft = null;
-    app.innerHTML = shell(`<div class="panel"><p class="muted">加载双打选人…</p></div>`, '/');
+    app.innerHTML = shell(`<div class="panel"><p class="muted">加载双打选人…</p></div>`, '/pick-day');
   }
   try {
     const [tourRes, boardRes] = await Promise.all([
@@ -2863,6 +2949,7 @@ async function render() {
   if (path === '/login') return renderLogin(params);
   if (path === '/' || path === '/home' || path === '/calendar') return renderCalendar(params);
   if (path === '/tournament') return renderTournament(params);
+  if (path === '/pick-day') return renderPickDay(params);
   if (path === '/pick') return renderPick(params);
   if (path === '/doubles-pick') return renderDoublesPick(params);
   if (path === '/my-picks') return renderMyPicks(params);

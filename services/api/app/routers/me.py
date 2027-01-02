@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.core.db import SessionLocal, get_db
 from app.core.security import get_current_user
-from app.domain.ranking import season_leaderboard, user_season_detail
+from app.domain.ranking import prize_leaderboard, season_leaderboard, user_season_detail
 from app.domain.revive import ensure_starter_inventory, list_user_cards, revive_eligibility
 from app.models import Entry, Tournament, User
 from app.domain.rules_copy import FULL_RULES
@@ -108,6 +108,12 @@ def me(
 def rank_season(tour: str = "ATP", mode: str = "world", db: Session = Depends(get_db)):
     """世界排名 / 冠军排名（按 ATP / WTA 分线）。mode=world|champion"""
     return season_leaderboard(db, tour=tour, mode=mode)
+
+
+@router.get("/rankings/prizes")
+def rank_prizes(tour: str = "ATP", db: Session = Depends(get_db)):
+    """奖金排名（按 ATP / WTA 分线；累计本线单打+双打已获奖金）。"""
+    return prize_leaderboard(db, tour=tour)
 
 
 @router.get("/rankings/season/users/{user_id}")

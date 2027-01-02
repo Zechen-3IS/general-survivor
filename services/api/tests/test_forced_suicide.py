@@ -6,7 +6,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.core.db import Base
-from app.domain.settlement import _same_track_two_prev, forced_suicide_track_score
+from app.domain.settlement import _prev_day_points, _same_track_two_prev, forced_suicide_track_score
 from app.models import CalendarSlot, Tournament, TournamentDay
 
 
@@ -89,3 +89,62 @@ def test_anchors_use_previous_two_days_not_current():
     assert _same_track_two_prev(db, "t1", 2, want_qual=False) == (1.0, 10.0)
     # 第 1 日 → 两档都是 S0
     assert _same_track_two_prev(db, "t1", 1, want_qual=False) == (1.0, 1.0)
+
+
+def test_prev_day_points_stay_on_qual_or_main_track():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine)()
+    db.add(CalendarSlot(id="s2", label="s"))
+    db.add(
+        Tournament(
+            id="t2",
+            slot_id="s2",
+            name="T2",
+            tour="ATP",
+            level="250",
+            capacity=32,
+            start_date=date(2027, 1, 4),
+            end_date=date(2027, 1, 10),
+            days=3,
+            candidate_capacity=32,
+            score_ladder_json="[0, 1, 3, 6]",
+        )
+    )
+    db.add(
+        TournamentDay(
+            tournament_id="t2",
+            t=1,
+            local_date=date(2027, 1, 2),
+            round_label="Q1",
+            s_points=1,
+            p_prize=1,
+            note="资格赛日 · S0=0",
+        )
+    )
+    db.add(
+        TournamentDay(
+            tournament_id="t2",
+            t=2,
+            local_date=date(2027, 1, 4),
+            round_label="R32",
+            s_points=3,
+            p_prize=85,
+            note="官方 R32→R16 · S0=0",
+        )
+    )
+    db.add(
+        TournamentDay(
+            tournament_id="t2",
+            t=3,
+            local_date=date(2027, 1, 5),
+            round_label="R32",
+            s_points=6,
+            p_prize=92,
+            note="",
+        )
+    )
+    db.flush()
+    assert _prev_day_points(db, "t2", 1) == 0.0
+    assert _prev_day_points(db, "t2", 2) == 0.0
+    assert _prev_day_points(db, "t2", 3) == 3.0

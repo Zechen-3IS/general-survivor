@@ -53,7 +53,11 @@ const STATUS_ZH = {
   used: '已使用',
   expired: '已过期',
   available: '可用',
-  pending: '待处理'
+  pending: '待处理',
+  eligible: '可配对',
+  pending_pair: '待配对',
+  paired: '已配对',
+  failed_pair: '配对失败'
 };
 
 const ROLE_ZH = {
@@ -116,18 +120,74 @@ function stationLabel(id, nameById = {}) {
   return nameById[id] || id;
 }
 
-function chipTour(tour) {
+function chipTour(tour, discipline) {
   const t = String(tour || '').toUpperCase();
-  if (t === 'WTA') return `<span class="chip wta">女单</span>`;
-  if (t === 'ATP') return `<span class="chip atp">男单</span>`;
+  const doubles = String(discipline || '').toLowerCase() === 'doubles';
+  if (t === 'WTA') return `<span class="chip wta">${doubles ? '女双' : '女单'}</span>`;
+  if (t === 'ATP') return `<span class="chip atp">${doubles ? '男双' : '男单'}</span>`;
   return `<span class="chip">${esc(t || '—')}</span>`;
+}
+
+function chipDiscipline(discipline, label) {
+  const d = String(discipline || 'singles').toLowerCase();
+  if (d === 'doubles') return `<span class="chip doubles">${esc(label || '双打')}</span>`;
+  return `<span class="chip singles">${esc(label || '单打')}</span>`;
 }
 
 function chipDraw(draw) {
   const d = String(draw || '').toLowerCase();
-  if (d === 'main') return `<span class="chip main">正赛</span>`;
+  if (d === 'main') return `<span class="chip draw-main">正赛</span>`;
   if (d === 'qual' || d === 'qualifying') return `<span class="chip qual">资格赛</span>`;
+  if (d === 'mixed') return `<span class="chip mixed">资格赛+正赛</span>`;
   return `<span class="chip">${esc(draw || '—')}</span>`;
+}
+
+function chipDrawKind(kind, label) {
+  const k = String(kind || '').toLowerCase();
+  if (k === 'mixed') return `<span class="chip mixed">${esc(label || '资格赛+正赛')}</span>`;
+  return chipDraw(k === 'qual' ? 'qual' : k === 'main' ? 'main' : label || k);
+}
+
+function pickWhenLabel(p) {
+  const parts = [p.drawLabel, p.roundLabel, p.dateLabel].filter(Boolean);
+  if (parts.length) return parts.join(' · ');
+  return `D${p.dayIndex ?? ''}`;
+}
+
+function matchSideName(side, side2) {
+  const names = [side && side.name, side2 && side2.name].filter(Boolean);
+  return names.join(' / ') || '—';
+}
+
+function opsMatchTable(matches) {
+  return `
+    <div class="table-wrap">
+      <table class="ops-match-table">
+        <thead><tr><th>签表</th><th>项目</th><th>日期</th><th>轮次</th><th>对阵</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody>
+          ${
+            matches
+              .map(
+                (m) => `<tr>
+            <td>${chipDraw(m.draw || (m.isQualifying ? 'qual' : 'main'))}</td>
+            <td>${esc(m.disciplineLabel || '单打')}</td>
+            <td>${esc(m.dateLabel || '—')}${m.startAtLocal ? `<div class="muted">${esc(m.startAtLocal)}</div>` : ''}</td>
+            <td>${esc(m.roundLabel || m.startHint || '—')}</td>
+            <td>${esc(matchSideName(m.playerA, m.playerA2))} 对 ${esc(matchSideName(m.playerB, m.playerB2))}<div class="muted">${esc(m.id)}</div></td>
+            <td>${chipStatus(m.status)} ${esc(m.scoreText || '')}</td>
+            <td>
+              <button class="btn secondary" data-lock="${esc(m.id)}">锁选</button>
+              <button class="btn secondary" data-unlock="${esc(m.id)}">解锁</button>
+              <button class="btn secondary" data-fin="${esc(m.id)}" data-side="a">主胜</button>
+              <button class="btn secondary" data-fin="${esc(m.id)}" data-side="b">客胜</button>
+            </td>
+          </tr>`
+              )
+              .join('') || '<tr><td colspan="7" class="muted">暂无场次</td></tr>'
+          }
+        </tbody>
+      </table>
+    </div>`;
 }
 
 function chipStatus(status) {
@@ -259,7 +319,7 @@ async function renderUsers() {
   );
   const paint = (payload) => {
     document.getElementById('user-table').innerHTML = `
-      <p class="muted">共 ${payload.total} 人</p>
+      <p class="muted">共 ${payload.total} 人，当前显示 ${(payload.users || []).length} 人（新注册在前）</p>
       <div class="table-wrap">
       <table>
         <thead><tr><th>编号</th><th>昵称</th><th>账号标识</th><th>角色</th><th>钱包</th><th></th></tr></thead>
@@ -315,14 +375,15 @@ async function renderUserDetail(id) {
       <h2>对局</h2>
       <div class="table-wrap">
       <table>
-        <thead><tr><th>站</th><th>状态</th><th>日</th><th>分</th><th>奖</th><th>纠错</th></tr></thead>
+        <thead><tr><th>站</th><th>签表</th><th>状态</th><th>日</th><th>分</th><th>奖</th><th>纠错</th></tr></thead>
         <tbody>
           ${(data.entries || [])
             .map(
               (e) => `<tr>
             <td>${esc(e.tournamentName)}（${e.tour === 'WTA' ? '女单' : '男单'}）</td>
+            <td>${chipDraw(e.draw)}</td>
             <td>${chipStatus(e.status)}</td>
-            <td>${esc(e.dayIndex)}</td>
+            <td>${esc(e.dayLabel || e.dayIndex)}</td>
             <td>${esc(e.tournamentPoints)}</td>
             <td>${esc(e.tournamentPrize || 0)}</td>
             <td>
@@ -332,7 +393,30 @@ async function renderUserDetail(id) {
             </td>
           </tr>`
             )
-            .join('') || '<tr><td colspan="6" class="muted">无对局</td></tr>'}
+            .join('') || '<tr><td colspan="7" class="muted">无对局</td></tr>'}
+        </tbody>
+      </table>
+      </div>
+    </div>
+    <div class="panel">
+      <h2>双打对局</h2>
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>站</th><th>配对</th><th>搭档</th><th>状态</th><th>日</th><th>分</th><th>奖</th></tr></thead>
+        <tbody>
+          ${(data.doublesEntries || [])
+            .map(
+              (e) => `<tr>
+            <td>${esc(e.tournamentName)}（${e.tour === 'WTA' ? '女双' : '男双'}）</td>
+            <td>${chipStatus(e.status)}</td>
+            <td>${esc(e.partnerNickname || '—')}</td>
+            <td>${chipStatus(e.playStatus || e.status)}</td>
+            <td>${esc(e.dayIndex ?? '—')}</td>
+            <td>${esc(e.personalPoints || 0)}</td>
+            <td>${esc(e.tournamentPrize || 0)}</td>
+          </tr>`
+            )
+            .join('') || '<tr><td colspan="7" class="muted">无双打对局</td></tr>'}
         </tbody>
       </table>
       </div>
@@ -340,23 +424,31 @@ async function renderUserDetail(id) {
     <div class="panel">
       <h2>选人记录</h2>
       <div class="table-wrap">
-      <table>
-        <thead><tr><th>站</th><th>日</th><th>主选</th><th>备选</th><th>锁定</th><th>结果</th></tr></thead>
+      <table class="picks-table">
+        <thead><tr><th>站</th><th>项目</th><th>签表</th><th>场次</th><th>主选</th><th>备选</th><th>搭档</th><th>锁定</th><th>结果</th></tr></thead>
         <tbody>
-          ${(data.entries || [])
-            .flatMap((e) =>
-              (e.picks || []).map(
-                (p) => `<tr>
+          ${[
+            ...(data.entries || []).flatMap((e) =>
+              (e.picks || []).map((p) => ({ e, p, discipline: 'singles' }))
+            ),
+            ...(data.doublesEntries || []).flatMap((e) =>
+              (e.picks || []).map((p) => ({ e, p, discipline: 'doubles' }))
+            )
+          ]
+            .map(
+              ({ e, p, discipline }) => `<tr>
             <td>${esc(e.tournamentName)}</td>
-            <td>D${esc(p.dayIndex)}</td>
+            <td>${chipDiscipline(p.discipline || discipline, p.disciplineLabel)}</td>
+            <td>${chipDraw(p.draw || e.draw || 'main')}</td>
+            <td>${esc(pickWhenLabel(p))}</td>
             <td>${esc(p.mainPlayerName || p.mainPlayerId || '—')}</td>
             <td>${esc(p.altPlayerName || p.altPlayerId || '—')}</td>
+            <td>${esc(p.partnerNickname || '—')}</td>
             <td>${p.locked ? '是' : '否'}</td>
             <td>${esc(p.outcome || '—')}${p.effectivePlayerName ? ` · ${esc(p.effectivePlayerName)}` : ''}</td>
           </tr>`
-              )
             )
-            .join('') || '<tr><td colspan="6" class="muted">暂无选人</td></tr>'}
+            .join('') || '<tr><td colspan="9" class="muted">暂无选人</td></tr>'}
         </tbody>
       </table>
       </div>
@@ -424,12 +516,19 @@ async function renderPicks() {
   const slotId = params.slotId || '';
   const tournamentId = params.tournamentId || '';
   const userId = params.userId || '';
+  const drawFilter = params.draw || '';
+  const discFilter = params.discipline || '';
   const data = await Admin.picks({ slotId, tournamentId, userId, limit: 800 });
+  const pickRows = (data.picks || []).filter((p) => {
+    if (drawFilter && p.draw !== drawFilter) return false;
+    if (discFilter && (p.discipline || 'singles') !== discFilter) return false;
+    return true;
+  });
 
   app.innerHTML = shell(
     'picks',
     `
-    ${pageHead('选人总览', '查看全部用户的每日主选 / 备选与结算结果。')}
+    ${pageHead('选人总览', '查看全部用户的每段主选 / 备选与结算结果。')}
     <div class="panel">
       <div class="panel-toolbar">
         <label>时段
@@ -457,34 +556,55 @@ async function renderPicks() {
         <label>用户编号
           <input id="pick-user" class="narrow" value="${esc(userId)}" placeholder="可选" />
         </label>
+        <label>项目
+          <select id="pick-disc">
+            <option value="" ${!discFilter ? 'selected' : ''}>全部</option>
+            <option value="singles" ${discFilter === 'singles' ? 'selected' : ''}>单打</option>
+            <option value="doubles" ${discFilter === 'doubles' ? 'selected' : ''}>双打</option>
+          </select>
+        </label>
+        <label>签表
+          <select id="pick-draw">
+            <option value="" ${!drawFilter ? 'selected' : ''}>全部</option>
+            <option value="qual" ${drawFilter === 'qual' ? 'selected' : ''}>资格赛</option>
+            <option value="main" ${drawFilter === 'main' ? 'selected' : ''}>正赛</option>
+          </select>
+        </label>
         <button class="btn secondary" id="pick-reload">筛选</button>
       </div>
-      <p class="muted">共 ${data.total || 0} 条选人记录</p>
+      <p class="muted">共 ${pickRows.length} 条选人记录${
+        discFilter || drawFilter
+          ? `（已按${[discFilter === 'doubles' ? '双打' : discFilter === 'singles' ? '单打' : '', drawFilter === 'qual' ? '资格赛' : drawFilter === 'main' ? '正赛' : ''].filter(Boolean).join(' · ')}筛选）`
+          : ''
+      }</p>
       <div class="table-wrap">
-      <table>
+      <table class="picks-table">
         <thead>
           <tr>
-            <th>用户</th><th>站</th><th>线</th><th>状态</th><th>日</th>
-            <th>主选</th><th>备选</th><th>锁定</th><th>结果</th><th>分</th>
+            <th>用户</th><th>站</th><th>线</th><th>项目</th><th>签表</th><th>状态</th><th>场次</th>
+            <th>主选</th><th>备选</th><th>搭档</th><th>锁定</th><th>结果</th><th>分</th>
           </tr>
         </thead>
         <tbody>
-          ${(data.picks || [])
+          ${pickRows
             .map(
               (p) => `<tr>
             <td><a href="#/users/${p.userId}">${esc(p.nickname)}</a> <span class="muted">#${p.userId}</span></td>
             <td>${esc(p.tournamentName)}</td>
-            <td>${chipTour(p.tour)}</td>
+            <td>${chipTour(p.tour, p.discipline)}</td>
+            <td>${chipDiscipline(p.discipline, p.disciplineLabel)}</td>
+            <td>${chipDraw(p.draw)}</td>
             <td>${chipStatus(p.entryStatus)}</td>
-            <td>D${esc(p.dayIndex)}</td>
+            <td>${esc(pickWhenLabel(p))}</td>
             <td>${esc(p.mainPlayerName || p.mainPlayerId || '—')}</td>
             <td>${esc(p.altPlayerName || p.altPlayerId || '—')}</td>
+            <td>${esc(p.partnerNickname || '—')}</td>
             <td>${p.locked ? '是' : '否'}</td>
             <td>${esc(p.outcome || '—')}${p.effectivePlayerName ? ` · ${esc(p.effectivePlayerName)}` : ''}</td>
             <td>${p.points != null ? esc(p.points) : '—'}</td>
           </tr>`
             )
-            .join('') || '<tr><td colspan="10" class="muted">暂无选人数据</td></tr>'}
+            .join('') || '<tr><td colspan="13" class="muted">暂无选人数据</td></tr>'}
         </tbody>
       </table>
       </div>
@@ -494,10 +614,14 @@ async function renderPicks() {
     const s = document.getElementById('pick-slot').value;
     const t = document.getElementById('pick-tour').value;
     const u = document.getElementById('pick-user').value.trim();
+    const d = document.getElementById('pick-draw').value;
+    const disc = document.getElementById('pick-disc').value;
     const q = new URLSearchParams();
     if (s) q.set('slotId', s);
     if (t) q.set('tournamentId', t);
     if (u) q.set('userId', u);
+    if (d) q.set('draw', d);
+    if (disc) q.set('discipline', disc);
     const qs = q.toString();
     location.hash = `#/picks${qs ? `?${qs}` : ''}`;
   };
@@ -779,7 +903,7 @@ async function renderTournaments() {
   app.innerHTML = shell(
     'tournaments',
     `
-    ${pageHead('赛事分档', '编辑各站每日积分与奖金梯子。')}
+    ${pageHead('赛事分档', '编辑各站选人段积分与奖金梯子。')}
     <div class="panel">
       <div class="table-wrap">
       <table>
@@ -811,17 +935,22 @@ async function renderTournamentEdit(id) {
   app.innerHTML = shell(
     'tournaments',
     `
-    ${pageHead(t.name, `${t.tour === 'WTA' ? '女单' : '男单'} · ${esc(zhLevel(t.level))} · 存活 ${data.stats.alive} / 出局 ${data.stats.eliminated}`, `<a class="btn secondary" href="#/tournaments">返回</a>`)}
+    ${pageHead(t.name, `${t.tour === 'WTA' ? '女单' : '男单'} · ${esc(zhLevel(t.level))} · 选人段按轮次拆分 · 存活 ${data.stats.alive} / 出局 ${data.stats.eliminated}`, `<a class="btn secondary" href="#/tournaments">返回</a>`)}
     <div class="panel">
       <h2>每轮分数</h2>
       <div class="table-wrap">
       <table class="narrow">
-        <thead><tr><th>日次</th><th>日期</th><th>轮次</th><th>积分 S</th><th>奖金 P</th><th>备注</th></tr></thead>
+        <thead><tr><th>段次</th><th>签表</th><th>日期</th><th>轮次</th><th>积分 S</th><th>奖金 P</th><th>拆段</th></tr></thead>
         <tbody>
           ${days
             .map(
               (d, i) => `<tr data-i="${i}">
             <td>${d.t}<input type="hidden" class="d-t" value="${d.t}" /></td>
+            <td>${chipDrawKind(d.drawKind, d.drawLabel)}${
+              d.qualMatchCount || d.mainMatchCount
+                ? `<div class="muted">资${d.qualMatchCount || 0} / 正${d.mainMatchCount || 0}</div>`
+                : ''
+            }</td>
             <td><input class="d-date" value="${esc(d.date)}" /></td>
             <td><input class="d-round" value="${esc(d.roundLabel)}" /></td>
             <td><input class="d-s" type="number" value="${esc(d.S)}" /></td>
@@ -877,7 +1006,7 @@ async function renderOps() {
   app.innerHTML = shell(
     'ops',
     `
-    ${pageHead('结算运营', '同步赛果、手动结算、剧本演练与场次纠错。')}
+    ${pageHead('结算运营', '按选人段同步赛果、手动结算、剧本演练与场次纠错。')}
     <div class="panel">
       <div class="panel-toolbar">
         <label>赛事
@@ -898,6 +1027,8 @@ async function renderOps() {
               <span class="metric">存活 <b>${detail.stats.alive}</b></span>
               <span class="metric">出局 <b>${detail.stats.eliminated}</b></span>
               <span class="metric">未完赛 <b>${detail.stats.unfinishedMatches}/${detail.stats.matches}</b></span>
+              <span class="metric">资格赛 <b>${detail.stats.unfinishedQualMatches ?? 0}/${detail.stats.qualMatches ?? 0}</b></span>
+              <span class="metric">正赛 <b>${detail.stats.unfinishedMainMatches ?? 0}/${detail.stats.mainMatches ?? 0}</b></span>
             </div>`
           : ''
       }
@@ -916,34 +1047,20 @@ async function renderOps() {
       <div class="log" id="ops-log">待命…</div>
     </div>
     <div class="panel">
-      <h2>场次</h2>
-      <div class="table-wrap">
-      <table>
-        <thead><tr><th>场次编号</th><th>日</th><th>对阵</th><th>状态</th><th>操作</th></tr></thead>
-        <tbody>
-          ${
-            detail
-              ? (detail.matches || [])
-                  .map(
-                    (m) => `<tr>
-              <td class="muted">${esc(m.id)}</td>
-              <td>${esc(m.dayIndex)}</td>
-              <td>${esc(m.playerA.name)} 对 ${esc(m.playerB.name)}</td>
-              <td>${chipStatus(m.status)} ${esc(m.scoreText || '')}</td>
-              <td>
-                <button class="btn secondary" data-lock="${esc(m.id)}">锁选</button>
-                <button class="btn secondary" data-unlock="${esc(m.id)}">解锁</button>
-                <button class="btn secondary" data-fin="${esc(m.id)}" data-side="a">主胜</button>
-                <button class="btn secondary" data-fin="${esc(m.id)}" data-side="b">客胜</button>
-              </td>
-            </tr>`
-                  )
-                  .join('')
-              : '<tr><td colspan="5" class="muted">无赛事</td></tr>'
-          }
-        </tbody>
-      </table>
-      </div>
+      <h2>资格赛场次</h2>
+      ${
+        detail
+          ? opsMatchTable((detail.matches || []).filter((m) => m.isQualifying))
+          : '<p class="muted">无赛事</p>'
+      }
+    </div>
+    <div class="panel">
+      <h2>正赛场次</h2>
+      ${
+        detail
+          ? opsMatchTable((detail.matches || []).filter((m) => !m.isQualifying))
+          : '<p class="muted">无赛事</p>'
+      }
     </div>`
   );
 

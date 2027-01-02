@@ -138,57 +138,25 @@ def _available_rounds(days: List[TournamentDay]) -> List[str]:
 def _assign_day_indices(
     days: List[TournamentDay],
     matches: Sequence[QiuMatch],
+    *,
+    level: str = "250",
 ) -> Dict[str, int]:
-    """按轮次把签表场次映射到选人日；同轮多日时按签位均分。"""
+    """把签表场次映射到单打选人段。"""
+    from app.domain.singles_segments import assign_singles_segments
+
+    mapped = assign_singles_segments(matches, level=level)
+    if mapped:
+        return mapped
     if not days:
         return {m.competition_id: 1 for m in matches}
-    by_label: Dict[str, List[QiuMatch]] = defaultdict(list)
-    for m in matches:
-        by_label[(m.round_abbr or "").upper()].append(m)
-
-    out: Dict[str, int] = {}
-    order = list(QIU_ROUND_ORDER)
-    for label, group in by_label.items():
-        day_rows = [d for d in days if (d.round_label or "").upper() == label]
-        group_sorted = sorted(group, key=lambda x: (x.slot, x.competition_id))
-        if not day_rows:
-            # 无精确轮次日：落到最接近的已有轮次日
-            lab_i = order.index(label) if label in order else 99
-            best = min(
-                days,
-                key=lambda d: abs(
-                    (order.index(d.round_label.upper()) if (d.round_label or "").upper() in order else 99)
-                    - lab_i
-                ),
-            )
-            for m in group_sorted:
-                out[m.competition_id] = int(best.t)
-            continue
-        if len(day_rows) == 1:
-            for m in group_sorted:
-                out[m.competition_id] = int(day_rows[0].t)
-            continue
-        n_days = len(day_rows)
-        n = len(group_sorted) or 1
-        for i, m in enumerate(group_sorted):
-            idx = min(int(i * n_days / n), n_days - 1)
-            out[m.competition_id] = int(day_rows[idx].t)
-    return out
+    return {m.competition_id: 1 for m in matches}
 
 
 def _assign_doubles_day_indices(matches: Sequence[QiuMatch]) -> Dict[str, int]:
-    """双打按签表轮次顺序映射 Day1..n（与 doubles_score_ladder 对齐）。"""
-    from app.crawl.live_tennis_draw import ROUND_ORDER
+    """双打：按轮次切段；可打场次超过 8 时先上半区、再下半区。"""
+    from app.domain.doubles_segments import assign_doubles_segments
 
-    present = sorted(
-        {(m.round_abbr or "").upper() for m in matches},
-        key=lambda r: ROUND_ORDER.index(r) if r in ROUND_ORDER else 99,
-    )
-    round_day = {r: i + 1 for i, r in enumerate(present)}
-    return {
-        m.competition_id: int(round_day.get((m.round_abbr or "").upper(), 1))
-        for m in matches
-    }
+    return assign_doubles_segments(matches)
 
 
 def upsert_matches_from_qiu(
@@ -248,7 +216,7 @@ def upsert_matches_from_qiu(
     if disc == "doubles":
         day_map = _assign_doubles_day_indices(matches)
     else:
-        day_map = _assign_day_indices(days, matches)
+        day_map = _assign_day_indices(days, matches, level=t.level or "250")
     n = 0
     by_day: Dict[int, int] = defaultdict(int)
     for m in matches:
@@ -768,6 +736,39 @@ def _match_date_span(
     return today, today
 
 
+def _day_rounds_from_play_dates(
+    matches: Sequence[QiuMatch],
+) -> List[Tuple[str, Optional[date]]]:
+    """有官方开赛日时，按日历日生成选人日；无日期的轮次仍按轮次占位。"""
+    from app.domain.play_day import qiu_play_date
+
+    def _track(rows: Sequence[QiuMatch]) -> List[Tuple[str, Optional[date]]]:
+        by_date: Dict[date, str] = {}
+        undated: List[str] = []
+        for m in rows:
+            lab = (m.round_abbr or "").upper() or "R32"
+            played = qiu_play_date(m)
+            if played:
+                by_date.setdefault(played, lab)
+            elif lab not in undated:
+                undated.append(lab)
+        out: List[Tuple[str, Optional[date]]] = [
+            (by_date[d], d) for d in sorted(by_date)
+        ]
+        dated_labs = set(by_date.values())
+        for lab in undated:
+            if lab not in dated_labs:
+                out.append((lab, None))
+        return out
+
+    quals = [m for m in matches if m.is_qualifying]
+    main = [m for m in matches if not m.is_qualifying]
+    rows = _track(quals) + _track(main)
+    if any(dt is not None for _, dt in rows):
+        return rows
+    return []
+
+
 def realign_schedule_from_qiu_matches(
     db: Session,
     t: Tournament,
@@ -789,6 +790,12 @@ def realign_schedule_from_qiu_matches(
         main = list(quals)
 
     start_d, end_d = _match_date_span(main, season_event=season_event, tournament=t)
+    from app.domain.play_day import qiu_play_date
+
+    dated_all = [qiu_play_date(m) for m in matches if qiu_play_date(m)]
+    if dated_all:
+        start_d = min(start_d, min(dated_all))
+        end_d = max(end_d, max(dated_all))
     # 有资格赛时，选人日起点尽量覆盖资格赛周（赛历 start / 正赛前推）
     if quals and season_event is not None and season_event.start_date:
         if season_event.start_date < start_d:
@@ -838,6 +845,9 @@ def realign_schedule_from_qiu_matches(
         existing = {(lab or "").upper() for lab, _ in day_rounds}
         prefix = [(r, None) for r in rounds_qual if r not in existing]
         day_rounds = prefix + list(day_rounds)
+    dated_rounds = _day_rounds_from_play_dates(matches)
+    if dated_rounds:
+        day_rounds = dated_rounds
 
     ladder = None
     if season_event is not None:
@@ -1018,7 +1028,13 @@ def apply_grand_slam_calendar_weeks(
             year = int(raw.get("liveTennisYear") or ev.season or season)
             if did:
                 try:
-                    ms = fetch_singles_matches(did, year, tour=ev.tour or "ATP")
+                    ms = fetch_singles_matches(
+                        did,
+                        year,
+                        tour=ev.tour or "ATP",
+                        city=getattr(ev, "city", "") or "",
+                        tournament_name=getattr(ev, "name", "") or getattr(ev, "name_zh", "") or "",
+                    )
                     dated = [m.match_date for m in ms if m.match_date]
                     if dated:
                         start_d, end_d = min(dated), max(dated)
@@ -1090,6 +1106,8 @@ def sync_and_replay_tournament(
         section=section_for_tour(t.tour or "ATP"),
         include_qualifying=include_qualifying,
         html=html,
+        city=t.city or "",
+        tournament_name=t.name or "",
     )
     if not matches:
         raise ValueError(f"丘网签表未返回单打对阵（{draw_id}/{year}/{t.tour}）")
@@ -1106,6 +1124,7 @@ def sync_and_replay_tournament(
         db, t, matches, replace=True, zh_overlay=zh_overlay, discipline="singles"
     )
     doubles_sync: dict = {"matches": 0}
+    doubles = []
     try:
         doubles = fetch_doubles_matches(
             draw_id,
@@ -1113,6 +1132,8 @@ def sync_and_replay_tournament(
             tour=t.tour or "ATP",
             section=doubles_section_for_tour(t.tour or "ATP"),
             html=html,
+            city=t.city or "",
+            tournament_name=t.name or "",
         )
         if doubles:
             doubles_sync = upsert_matches_from_qiu(
@@ -1124,7 +1145,14 @@ def sync_and_replay_tournament(
                 discipline="doubles",
             )
     except Exception:  # noqa: BLE001
+        doubles = []
         doubles_sync = {"matches": 0, "error": "doubles sync skipped"}
+    try:
+        from app.domain.bye_ops import sync_and_grant_day1_byes
+
+        sync_and_grant_day1_byes(db, t, singles=matches, doubles=doubles)
+    except Exception:  # noqa: BLE001
+        pass
     replay_info = replay_sim_entries_with_real_matches(
         db, t, seed=seed, max_entries=max_entries
     )
@@ -1173,12 +1201,20 @@ def build_tournament_board(db: Session, tournament_id: str, *, limit: int = 0) -
         )
         if (m.discipline or "singles").lower() != "doubles"
     ]
-    entries = list(db.scalars(select(Entry).where(Entry.tournament_id == tournament_id)))
-    # 公示名单：正赛在前，资格赛随后；同分按积分
+    entries = []
+    for e in db.scalars(select(Entry).where(Entry.tournament_id == tournament_id)):
+        st = (e.status or "").lower()
+        draw = (e.draw or "").lower()
+        # 未分签退赛不占名单；资格赛/正赛退赛要公示为「已退赛」
+        if st == "withdrawn" and draw not in ("qual", "main"):
+            continue
+        entries.append(e)
+    # 公示名单：正赛在前，资格赛随后；同分按积分；退赛排在该签表末尾
     def _entry_sort_key(e: Entry):
         draw = (e.draw or "").lower()
         draw_rank = 0 if draw == "main" else 1 if draw == "qual" else 2
-        return (draw_rank, -float(e.tournament_points or 0), e.id)
+        withdrawn_rank = 1 if (e.status or "").lower() == "withdrawn" else 0
+        return (draw_rank, withdrawn_rank, -float(e.tournament_points or 0), e.id)
 
     entries.sort(key=_entry_sort_key)
     entry_total = len(entries)

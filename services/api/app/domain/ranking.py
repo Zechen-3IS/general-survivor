@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import List, Optional
 
 from sqlalchemy import select
@@ -20,35 +20,59 @@ from app.domain.season_total import (
     normalize_rank_mode,
     window_bounds,
 )
-from app.models import Entry, SeasonEvent, Tournament, TournamentDay, User
+from app.models import DoublesEntry, Entry, SeasonEvent, Tournament, TournamentDay, User
 
 
 def _refresh_live_week_settlements(db: Session, *, as_of: Optional[date] = None) -> int:
-    """拉榜前结算本周进行中站，使排名反映当日存活即时分。"""
-    from app.domain.live_sync import current_week_id_set
+    """拉榜前结算已开打的站，使排名反映当日存活即时分。资格赛可能早于赛历开赛日。"""
+    from app.domain.live_sync import list_poll_tournaments, tournament_should_settle
     from app.domain.settlement import settle_finished_matches
 
     today = as_of or date.today()
     n = 0
-    for tid in current_week_id_set(db, today=today):
-        rows = settle_finished_matches(db, tid)
+    for t in list_poll_tournaments(db, today=today):
+        if not tournament_should_settle(db, t):
+            continue
+        rows = settle_finished_matches(db, t.id)
         if rows:
             n += 1
     return n
 
 
-def _entry_to_result_row(entry: Entry, tour: Tournament, *, as_of: date) -> Optional[ResultRow]:
-    if entry.status not in ("alive", "eliminated"):
-        return None
-    from app.domain.live_sync import tournament_is_live
+def _tournament_counts_for_ranking(
+    db: Optional[Session], tour: Tournament, *, as_of: date
+) -> tuple[bool, bool]:
+    """返回 (是否计入排名, 是否按进行中即时计分)。"""
+    from app.domain.live_sync import tournament_has_started_play, tournament_is_live
 
     start = tour.start_date
     sched_end = tour.end_date
-    if start and start > as_of:
+    play_started = bool(db is not None and tournament_has_started_play(db, tour.id))
+    if start and start > as_of and not play_started:
+        return False, False
+
+    live_tour = tournament_is_live(tour, today=as_of) or (
+        play_started and (not sched_end or as_of <= sched_end + timedelta(days=4))
+    )
+    if not live_tour and sched_end and sched_end > as_of:
+        return False, False
+    return True, live_tour
+
+
+def _entry_to_result_row(
+    entry: Entry,
+    tour: Tournament,
+    *,
+    as_of: date,
+    db: Optional[Session] = None,
+) -> Optional[ResultRow]:
+    if entry.status not in ("alive", "eliminated"):
         return None
 
-    live_tour = tournament_is_live(tour, today=as_of)
-    if not live_tour and sched_end and sched_end > as_of:
+    start = tour.start_date
+    sched_end = tour.end_date
+    counts, live_tour = _tournament_counts_for_ranking(db, tour, as_of=as_of)
+    if not counts:
         return None
 
     alive_now = entry.status == "alive" and live_tour
@@ -83,7 +107,7 @@ def user_tournament_results(
         tour = db.get(Tournament, e.tournament_id)
         if not tour:
             continue
-        row = _entry_to_result_row(e, tour, as_of=as_of)
+        row = _entry_to_result_row(e, tour, as_of=as_of, db=db)
         if row:
             out.append(row)
     return out
@@ -339,9 +363,13 @@ def season_leaderboard(
     for i, row in enumerate(board[:limit], start=1):
         row["rank"] = i
 
-    from app.domain.live_sync import current_week_id_set
+    from app.domain.live_sync import list_poll_tournaments, tournament_should_settle
 
-    week_ids = current_week_id_set(db, today=as_of)
+    week_ids = {
+        t.id
+        for t in list_poll_tournaments(db, today=as_of)
+        if tournament_should_settle(db, t)
+    }
     if week_ids:
         live_count = sum(
             1
@@ -360,6 +388,87 @@ def season_leaderboard(
         "windowStart": start.isoformat(),
         "liveWeekSettled": refreshed,
         "liveEntries": live_count,
+        "rows": board[:limit],
+    }
+
+
+def _gender_label(tour_u: str) -> str:
+    return "女子" if tour_u == "WTA" else "男子"
+
+
+def _prize_user_ids_on_tour(db: Session, tour: str) -> List[int]:
+    """本性别线有过单打或双打席位的用户。"""
+    ids = set(_user_ids_on_tour(db, tour))
+    doubles_ids = db.execute(
+        select(DoublesEntry.user_id)
+        .join(Tournament, Tournament.id == DoublesEntry.tournament_id)
+        .where(Tournament.tour == tour)
+        .distinct()
+    ).all()
+    for row in doubles_ids:
+        ids.add(int(row[0]))
+    return list(ids)
+
+
+def prize_leaderboard(
+    db: Session,
+    *,
+    as_of: Optional[date] = None,
+    limit: int = 100,
+    tour: Optional[str] = None,
+) -> dict:
+    """按性别线累计已获奖金（单打+双打），与钱包余额分开。"""
+    as_of = as_of or date.today()
+    tour_u = _normalize_tour(tour)
+    refreshed = _refresh_live_week_settlements(db, as_of=as_of)
+    gender = _gender_label(tour_u)
+
+    singles_rows = db.execute(
+        select(Entry.user_id, Entry.tournament_prize)
+        .join(Tournament, Tournament.id == Entry.tournament_id)
+        .where(Tournament.tour == tour_u)
+    ).all()
+    doubles_rows = db.execute(
+        select(DoublesEntry.user_id, DoublesEntry.tournament_prize)
+        .join(Tournament, Tournament.id == DoublesEntry.tournament_id)
+        .where(Tournament.tour == tour_u)
+    ).all()
+
+    singles_by_user: dict[int, float] = {}
+    doubles_by_user: dict[int, float] = {}
+    for uid, prize in singles_rows:
+        singles_by_user[int(uid)] = singles_by_user.get(int(uid), 0.0) + float(prize or 0)
+    for uid, prize in doubles_rows:
+        doubles_by_user[int(uid)] = doubles_by_user.get(int(uid), 0.0) + float(prize or 0)
+
+    board = []
+    for uid in _prize_user_ids_on_tour(db, tour_u):
+        user = db.get(User, uid)
+        if not user:
+            continue
+        singles = float(singles_by_user.get(uid, 0.0))
+        doubles = float(doubles_by_user.get(uid, 0.0))
+        board.append(
+            {
+                "userId": uid,
+                "nickname": user.nickname,
+                "prize": singles + doubles,
+                "singlesPrize": singles,
+                "doublesPrize": doubles,
+                "tour": tour_u,
+            }
+        )
+
+    board.sort(key=lambda r: (-r["prize"], r["nickname"]))
+    for i, row in enumerate(board[:limit], start=1):
+        row["rank"] = i
+
+    return {
+        "title": f"奖金排名 · {gender} · {tour_u}",
+        "tour": tour_u,
+        "note": f"{gender}（{tour_u}）奖金榜：累计本线单打与双打已获奖金；与钱包余额无关。",
+        "asOf": as_of.isoformat(),
+        "liveWeekSettled": refreshed,
         "rows": board[:limit],
     }
 

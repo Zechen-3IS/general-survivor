@@ -6,13 +6,14 @@
 from __future__ import annotations
 
 import re
-import time
 from dataclasses import dataclass
 from datetime import date
 from html import unescape
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from app.crawl.live_tennis_pap import _get_text
+from app.domain.play_day import date_from_unix
+from app.domain.venue_tz import derive_tz_from_local_dates, venue_tz_for
 
 ROUND_ORDER = ["R128", "R64", "R32", "R16", "QF", "SF", "F"]
 QUAL_ROUND_ORDER = ["Q1", "Q2", "Q3", "Q4"]
@@ -93,6 +94,10 @@ _FAKE_PLAYER_NAMES = frozenset(
 _SCHEDULE_CELL = re.compile(r"^(\d{10})\s+(.+)$")
 _COMPACT_SET = re.compile(r"^(\d)(\d)(?:\((\d+)\))?$")
 _DASH_SET = re.compile(r"^\d{1,2}[-–]\d{1,2}(?:\(\d+\))?$")
+_LIVE_NOTE = re.compile(
+    r"^(比赛中|进行中|正在进行|live|in[\s-]?progress|退赛|弃权|walkover|w/?o|ret\.?)$",
+    re.I,
+)
 
 
 def is_placeholder_name(name: str) -> bool:
@@ -125,6 +130,8 @@ def classify_score_cell(raw: str) -> dict:
         re.fullmatch(r"[\d\s()\-–]+", text) and not (text.isdigit() and len(text) == 10)
     ):
         return {"kind": "score", "score": text, "court": "", "unix": None}
+    if _LIVE_NOTE.match(text):
+        return {"kind": "live", "score": text, "court": "", "unix": None}
     return {"kind": "note", "score": "", "court": text[:64], "unix": None}
 
 
@@ -156,9 +163,8 @@ def resolve_live_status(
         return "finished"
     if tennis_score:
         return "in_progress"
-    now = int(now_ts if now_ts is not None else time.time())
-    if start_unix and now >= int(start_unix):
-        return "in_progress"
+    # 比分板未动：即使预定开赛时间已过，仍视为未开赛，选人截止以比分板为准。
+    _ = start_unix, now_ts
     return "scheduled"
 
 
@@ -401,6 +407,7 @@ def _build_qiu_match(
     tennis = (m.get("score") or "").strip()
     court = (m.get("court") or "").strip()
     start_unix = m.get("start_at_unix")
+    match_date = None
     if bye and not winner_team:
         winner_team = team_a
         wid = pa["id"]
@@ -432,6 +439,7 @@ def _build_qiu_match(
         round_desc=m["round"],
         court=court,
         start_at_unix=int(start_unix) if start_unix else None,
+        match_date=match_date,
         discipline=discipline,
         player_a2_id=(pa2 or {}).get("id") or "",
         player_a2_name=(pa2 or {}).get("zh") or "",
@@ -580,6 +588,188 @@ def fetch_draw_html(draw_id: str, year: int) -> str:
     return _get_text(url, referer=f"https://www.live-tennis.cn/zh/draw/{draw_id}/{year}")
 
 
+def fetch_schedule_html(draw_id: str, year: int) -> str:
+    """丘网按比赛地时区分组的赛程页。"""
+    draw_id = str(draw_id).strip()
+    year = int(year)
+    url = f"https://www.live-tennis.cn/zh/schedule/{draw_id}/{year}"
+    return _get_text(url, referer=f"https://www.live-tennis.cn/zh/draw/{draw_id}/{year}")
+
+
+def parse_qiu_schedule(html: str) -> List[dict]:
+    """解析丘网当地赛程：data-date 就是比赛地日历日。"""
+    dates = list(re.finditer(r'data-date="(\d{4}-\d{2}-\d{2})"', html or ""))
+    rows: List[dict] = []
+    for m in re.finditer(
+        r'match-id="([^"]+)"[\s\S]{0,500}?cResultMatchTime>(\d{10})</div>'
+        r'[\s\S]{0,120}?cResultMatchRound>([^<]*)'
+        r'[\s\S]{0,80}?cResultMatchGender>([^<]*)',
+        html or "",
+    ):
+        local = None
+        for dt in dates:
+            if dt.start() < m.start():
+                local = dt.group(1)
+            else:
+                break
+        if not local:
+            continue
+        chunk = html[m.start() : m.start() + 4500]
+        names = re.findall(r"<span>([^<]{1,40})</span>", chunk)
+        names = [n.strip() for n in names if n.strip() and n.strip() not in ("统计", "每分")]
+        ids: List[str] = []
+        short_names: List[str] = []
+        stat = re.search(
+            r'open_stat\((?:&quot;|")[^"&]+(?:&quot;|"),(?:&quot;|")[^"&]+(?:&quot;|"),(?:&quot;|")[^"&]+(?:&quot;|"),(?:&quot;|")[^"&]+(?:&quot;|"),(?:&quot;|")([^"&]+)(?:&quot;|"),(?:&quot;|")([^"&]+)(?:&quot;|"),(?:&quot;|")([^"&]*)(?:&quot;|"),(?:&quot;|")([^"&]*)(?:&quot;|")\)',
+            chunk,
+        )
+        if stat:
+            ids = [stat.group(1).strip(), stat.group(2).strip()]
+            short_names = [stat.group(3).strip(), stat.group(4).strip()]
+        rows.append(
+            {
+                "match_id": m.group(1),
+                "unix": int(m.group(2)),
+                "round": (m.group(3) or "").strip().upper(),
+                "gender": (m.group(4) or "").strip(),
+                "date": date.fromisoformat(local),
+                "names": names[:4],
+                "short_names": [n for n in short_names if n],
+                "player_ids": [i for i in ids if i],
+            }
+        )
+    return rows
+
+
+def _schedule_gender_ok(gender: str, *, tour: str, discipline: str) -> bool:
+    g = gender or ""
+    tour_u = (tour or "").upper()
+    disc = (discipline or "singles").lower()
+    if disc == "doubles":
+        if "双" not in g:
+            return False
+        if tour_u == "WTA":
+            return "女" in g or g in ("WD", "女双")
+        return "男" in g or g in ("MD", "男双")
+    if "双" in g:
+        return False
+    if tour_u == "WTA":
+        return "女" in g or g in ("WS", "女单")
+    return "男" in g or g in ("MS", "男单") or not g
+
+
+def apply_qiu_local_dates(
+    matches: List[QiuMatch],
+    *,
+    draw_id: str,
+    year: int,
+    tour: str = "ATP",
+    discipline: str = "singles",
+    city: str = "",
+    tournament_name: str = "",
+    schedule_html: Optional[str] = None,
+) -> List[QiuMatch]:
+    """用丘网当地赛程给场次标日期；赛程缺失时按比赛地时区换算。"""
+    tz = venue_tz_for(city, tournament_name)
+    rows: List[dict] = []
+    html = schedule_html
+    if html is None:
+        try:
+            html = fetch_schedule_html(draw_id, year)
+        except Exception:  # noqa: BLE001
+            html = ""
+    if html:
+        rows = [
+            r
+            for r in parse_qiu_schedule(html)
+            if _schedule_gender_ok(r.get("gender") or "", tour=tour, discipline=discipline)
+        ]
+    if tz is None and rows:
+        tz = derive_tz_from_local_dates([(int(r["unix"]), r["date"]) for r in rows])
+
+    by_unix_round: Dict[tuple, dict] = {}
+    by_ids: Dict[tuple, dict] = {}
+    by_names: Dict[tuple, dict] = {}
+    unix_rows: Dict[int, List[dict]] = {}
+    for r in rows:
+        unix = int(r["unix"])
+        rnd = str(r.get("round") or "").upper()
+        by_unix_round[(unix, rnd)] = r
+        ids = tuple(sorted(str(i) for i in (r.get("player_ids") or []) if i))
+        if ids:
+            by_ids[ids] = r
+        names = tuple(
+            sorted(
+                n
+                for n in list(r.get("names") or []) + list(r.get("short_names") or [])
+                if n
+            )
+        )
+        if names:
+            by_names[names] = r
+        unix_rows.setdefault(unix, []).append(r)
+
+    def _id_key(m: QiuMatch) -> tuple:
+        ids = []
+        for raw in (
+            m.player_a_id,
+            m.player_b_id,
+            getattr(m, "player_a2_id", ""),
+            getattr(m, "player_b2_id", ""),
+        ):
+            token = str(raw or "")
+            if token.startswith("qiu-"):
+                token = token[4:]
+            if token:
+                ids.append(token)
+        return tuple(sorted(ids))
+
+    def _name_row(m: QiuMatch) -> Optional[dict]:
+        draw_names = [
+            n
+            for n in (
+                m.player_a_name,
+                m.player_b_name,
+                getattr(m, "player_a2_name", ""),
+                getattr(m, "player_b2_name", ""),
+            )
+            if n
+        ]
+        if len(draw_names) < 2:
+            return None
+        hits = []
+        for r in rows:
+            pool = list(r.get("names") or []) + list(r.get("short_names") or [])
+            ok = True
+            for dn in draw_names:
+                if not any(dn == p or dn in p or p in dn for p in pool):
+                    ok = False
+                    break
+            if ok:
+                hits.append(r)
+        return hits[0] if len(hits) == 1 else None
+
+    for m in matches:
+        unix = int(m.start_at_unix or 0)
+        rnd = (m.round_abbr or "").upper()
+        hit = None
+        if unix:
+            hit = by_unix_round.get((unix, rnd))
+            if hit is None and len(unix_rows.get(unix) or []) == 1:
+                hit = unix_rows[unix][0]
+        if hit is None:
+            hit = by_ids.get(_id_key(m)) or _name_row(m)
+        if hit is not None:
+            m.match_date = hit["date"]
+            if not m.start_at_unix:
+                m.start_at_unix = int(hit["unix"])
+        elif unix:
+            m.match_date = date_from_unix(unix, tz)
+        if tz is not None:
+            setattr(m, "venue_tz", tz)
+    return matches
+
+
 def fetch_singles_matches(
     draw_id: str,
     year: int,
@@ -588,21 +778,39 @@ def fetch_singles_matches(
     section: Optional[str] = None,
     include_qualifying: bool = True,
     html: Optional[str] = None,
+    city: str = "",
+    tournament_name: str = "",
+    schedule_html: Optional[str] = None,
+    apply_local_dates: bool = True,
 ) -> List[QiuMatch]:
     """拉取丘网签表并返回单打对阵（正赛 + 默认含资格赛）。"""
     tour_u = (tour or "ATP").upper()
     sec = (section or SECTION_FOR_TOUR.get(tour_u) or "MS").upper()
     page = html if html is not None else fetch_draw_html(draw_id, year)
     main = parse_singles_matches(page, draw_id=draw_id, section=sec)
+    out: List[QiuMatch]
     if not include_qualifying:
-        return main
-    qsec = QUAL_SECTION_FOR_TOUR.get(tour_u) or ("QS" if tour_u == "ATP" else "PS")
-    try:
-        quals = parse_singles_matches(page, draw_id=draw_id, section=qsec)
-        quals = _remap_qualifying_rounds(quals)
-        return list(quals) + list(main)
-    except Exception:  # noqa: BLE001
-        return main
+        out = main
+    else:
+        qsec = QUAL_SECTION_FOR_TOUR.get(tour_u) or ("QS" if tour_u == "ATP" else "PS")
+        try:
+            quals = parse_singles_matches(page, draw_id=draw_id, section=qsec)
+            quals = _remap_qualifying_rounds(quals)
+            out = list(quals) + list(main)
+        except Exception:  # noqa: BLE001
+            out = main
+    if apply_local_dates:
+        apply_qiu_local_dates(
+            out,
+            draw_id=draw_id,
+            year=year,
+            tour=tour_u,
+            discipline="singles",
+            city=city,
+            tournament_name=tournament_name,
+            schedule_html=schedule_html,
+        )
+    return out
 
 
 def fetch_doubles_matches(
@@ -612,12 +820,28 @@ def fetch_doubles_matches(
     tour: str = "ATP",
     section: Optional[str] = None,
     html: Optional[str] = None,
+    city: str = "",
+    tournament_name: str = "",
+    schedule_html: Optional[str] = None,
+    apply_local_dates: bool = True,
 ) -> List[QiuMatch]:
     """拉取丘网签表并返回双打正赛对阵（男双 MD / 女双 WD）。"""
     tour_u = (tour or "ATP").upper()
     sec = (section or DOUBLES_SECTION_FOR_TOUR.get(tour_u) or "MD").upper()
     page = html if html is not None else fetch_draw_html(draw_id, year)
-    return parse_doubles_matches(page, draw_id=draw_id, section=sec)
+    out = parse_doubles_matches(page, draw_id=draw_id, section=sec)
+    if apply_local_dates:
+        apply_qiu_local_dates(
+            out,
+            draw_id=draw_id,
+            year=year,
+            tour=tour_u,
+            discipline="doubles",
+            city=city,
+            tournament_name=tournament_name,
+            schedule_html=schedule_html,
+        )
+    return out
 
 
 def section_for_tour(tour: str) -> str:

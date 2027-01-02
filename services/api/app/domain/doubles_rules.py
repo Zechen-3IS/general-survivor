@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import random
 from dataclasses import dataclass
 from typing import Optional, Sequence, Tuple
 
@@ -10,6 +11,8 @@ from typing import Optional, Sequence, Tuple
 COEFF_DIFF_MATCH = 1.5
 COEFF_SAME_TEAM = 1.0
 COEFF_OPPOSITE_TEAM = 0.5
+# 首日选队友：partner_user_id = -1 表示加入随机匹配池
+RANDOM_PARTNER_ID = -1
 
 
 @dataclass(frozen=True)
@@ -66,9 +69,14 @@ def resolve_mutual_pairs(
     """根据首日意向 (user_id, partner_user_id) 解析互选成功对与失败者。
 
     intentions 中每人至多一条；A→B 且 B→A 则配对成功。
+    不含随机匹配（partner_user_id == RANDOM_PARTNER_ID）。
     返回 (成功对列表[(lo,hi), ...]，失败的 user_id 列表)。
     """
-    want = {int(u): int(p) for u, p in intentions if u and p and int(u) != int(p)}
+    want = {
+        int(u): int(p)
+        for u, p in intentions
+        if u and p and int(p) > 0 and int(u) != int(p)
+    }
     paired: set[Tuple[int, int]] = set()
     success_users: set[int] = set()
     for u, p in want.items():
@@ -80,6 +88,28 @@ def resolve_mutual_pairs(
     failed = sorted(u for u in want if u not in success_users)
     # 有意向但对方未指向自己的已在 failed；完全没有意向的不在此列表
     return sorted(paired), failed
+
+
+def resolve_random_pairs(
+    user_ids: Sequence[int],
+    *,
+    seed: Optional[int] = None,
+) -> Tuple[list[Tuple[int, int]], list[int]]:
+    """将选择随机匹配的玩家两两配对；奇数人留下等待。
+
+    返回 (成功对[(lo,hi), ...]，未配上的 user_id 列表)。
+    """
+    ids = sorted({int(u) for u in user_ids if u})
+    if len(ids) < 2:
+        return [], ids
+    rng = random.Random(seed)
+    shuffled = list(ids)
+    rng.shuffle(shuffled)
+    pairs: list[Tuple[int, int]] = []
+    for i in range(0, len(shuffled) - 1, 2):
+        pairs.append(ordered_pair_user_ids(shuffled[i], shuffled[i + 1]))
+    leftover = [shuffled[-1]] if len(shuffled) % 2 == 1 else []
+    return pairs, leftover
 
 
 def make_team_id(player_id_1: str, player_id_2: str) -> str:

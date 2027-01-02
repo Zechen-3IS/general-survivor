@@ -99,8 +99,12 @@ def calendar_slots(db: Session = Depends(get_db), user: Optional[User] = Depends
 
     today = _date.today()
     try:
-        from app.domain.entry_ops import ensure_allocations_due
+        from app.domain.entry_ops import (
+            ensure_allocations_due,
+            ensure_scheduled_wta_close_and_allocate,
+        )
 
+        ensure_scheduled_wta_close_and_allocate(db)
         ensure_allocations_due(db, today=today, days_before=1)
     except Exception:
         pass
@@ -174,6 +178,9 @@ def calendar_slots(db: Session = Depends(get_db), user: Optional[User] = Depends
     for t in tournaments_src:
         days = sorted(t.day_rows, key=lambda x: x.t)
         row = tournament_to_dict(t, days=days, include_timeline=False)
+        from app.domain.bye_ops import attach_player_bye_counts
+
+        attach_player_bye_counts(db, row, t)
         no_formal, _ = registration_policy_closed(t, db=db)
         if not no_formal and not allocation_window_started(db, t, today=today):
             row["entryCount"] = None
@@ -240,6 +247,9 @@ def tournament_detail(
         raise HTTPException(status_code=404, detail="赛事不存在")
 
     payload = tournament_to_dict(t)
+    from app.domain.bye_ops import attach_player_bye_counts
+
+    attach_player_bye_counts(db, payload, t)
     from datetime import date as _date
 
     from app.domain.entry_ops import (
@@ -339,6 +349,19 @@ def tournament_detail(
         )
         if entry:
             active = entry_to_dict(entry, t.name, days=sorted(t.day_rows, key=lambda x: x.t))
+            from app.routers.picks import _entry_pick_slate
+
+            day_rows = sorted(t.day_rows, key=lambda x: x.t)
+            all_matches = [
+                m
+                for m in db.scalars(select(Match).where(Match.tournament_id == t.id))
+                if (m.discipline or "singles").lower() != "doubles"
+            ]
+            _, _, _, can_pick, pick_blocked = _entry_pick_slate(
+                entry, t, all_matches, day_rows
+            )
+            active["canPick"] = can_pick
+            active["pickBlockedReason"] = pick_blocked
 
     payload["isActiveEntry"] = active is not None
     payload["activeEntry"] = active

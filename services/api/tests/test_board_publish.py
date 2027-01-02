@@ -113,6 +113,42 @@ def test_board_visible_after_allocate_and_cutoff():
         assert board["mainCount"] == 0
 
 
+def test_board_shows_withdrawn_qual_and_main_entries():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    start = date.today() + timedelta(days=1)
+    with Session(engine) as db:
+        user, t = _seed(db, start=start)
+        admin_register_user(db, user_id=user.id, tournament_id=t.id)
+        entry = db.query(Entry).filter(Entry.user_id == user.id).one()
+        entry.draw = "qual"
+        gone = User(openid="web:withdrawn-tester", nickname="withdrawn-tester", wallet=0)
+        pending = User(openid="web:pending-withdrawn", nickname="pending-withdrawn", wallet=0)
+        db.add_all([gone, pending])
+        db.commit()
+        db.refresh(gone)
+        db.refresh(pending)
+        admin_register_user(db, user_id=gone.id, tournament_id=t.id)
+        admin_register_user(db, user_id=pending.id, tournament_id=t.id)
+        withdrawn = db.query(Entry).filter(Entry.user_id == gone.id).one()
+        withdrawn.draw = "qual"
+        withdrawn.status = "withdrawn"
+        pending_entry = db.query(Entry).filter(Entry.user_id == pending.id).one()
+        pending_entry.draw = "pending"
+        pending_entry.status = "withdrawn"
+        db.commit()
+        board = build_tournament_board(db, t.id)
+        assert board["boardPublished"] is True
+        nicks = [r["nickname"] for r in board["board"]]
+        assert "pub-tester" in nicks
+        assert "withdrawn-tester" in nicks
+        assert "pending-withdrawn" not in nicks
+        withdrawn_row = next(r for r in board["board"] if r["nickname"] == "withdrawn-tester")
+        assert withdrawn_row["status"] == "withdrawn"
+        assert board["entryTotal"] == 2
+        assert board["qualCount"] == 2
+
+
 def test_board_still_hidden_if_pending_after_cutoff():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)

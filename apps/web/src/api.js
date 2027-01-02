@@ -159,6 +159,9 @@ export const Api = {
       request(`/tournaments/${encodeURIComponent(id)}/board${q}`),
     );
   },
+  getPickSlate() {
+    return withAuth(() => request('/entries/me/pick-slate'));
+  },
   getMatchDay(entryId, tournamentId) {
     const qs = [];
     if (entryId) qs.push(`entryId=${encodeURIComponent(entryId)}`);

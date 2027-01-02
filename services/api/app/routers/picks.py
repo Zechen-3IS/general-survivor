@@ -392,6 +392,65 @@ def my_pick_history(
     }
 
 
+def _entry_pick_slate(entry: Entry, tour: Optional[Tournament], all_matches: List[Match], day_rows) -> tuple:
+    """返回该对局此刻可选场次、比赛日，以及不能选人时的说明。"""
+    from app.domain.day_labels import is_qual_day
+    from app.domain.live_sync import (
+        current_round_matches,
+        current_round_matches_for_draw,
+        matches_for_entry_draw,
+        qualifying_unfinished,
+        tournament_in_draw_watch,
+        tournament_is_live,
+    )
+    from app.domain.match_schedule import is_qual_match_row, matches_for_entry_on_day
+
+    draw = (entry.draw or "main").lower()
+    day_row = next((d for d in day_rows if int(d.t) == int(entry.day_index or 0)), None)
+    live_day = None
+    from app.domain.singles_segments import opens_qualifying
+
+    unfinished_qual = qualifying_unfinished(all_matches, day_rows)
+    if (
+        draw != "qual"
+        and unfinished_qual
+        and opens_qualifying(getattr(tour, "level", "") or "")
+    ):
+        pick_matches = []
+        can_pick = False
+        reason = "资格赛选人仅限资格赛选手" if entry.status == "alive" else "当前不能选人"
+        return pick_matches, day_row, live_day, can_pick, reason
+
+    from app.domain.live_sync import is_displayable_match
+
+    pool = matches_for_entry_draw(all_matches, day_rows, entry_draw=draw)
+    day_is_qual = bool(day_row and is_qual_day(day_row))
+    pick_matches = [
+        m
+        for m in matches_for_entry_on_day(
+            pool,
+            entry_draw=draw,
+            day_index=int(entry.day_index or 0),
+            day_is_qual=day_is_qual,
+        )
+        if is_displayable_match(m)
+    ]
+    can_pick = entry.status == "alive" and bool(pick_matches)
+    reason = ""
+    if entry.status != "alive":
+        reason = "当前不能选人"
+    elif not can_pick:
+        display, display_day = current_round_matches(all_matches, day_rows)
+        display_qual = bool(display_day and is_qual_day(display_day)) or any(
+            is_qual_match_row(m) for m in display
+        )
+        if display_qual and draw != "qual":
+            reason = "资格赛选人仅限资格赛选手"
+        else:
+            reason = "暂无当日场次"
+    return pick_matches, day_row, live_day, can_pick, reason
+
+
 def _open_play_matchday_preview(
     db: Session, user: User, tour: Tournament
 ) -> dict:
@@ -400,15 +459,19 @@ def _open_play_matchday_preview(
     from app.domain.entry_ops import OPEN_PLAY_HINT, _day_index_for
     from app.domain.live_sync import (
         current_round_matches,
+        is_displayable_match,
         live_match_payload,
         tournament_is_live,
-        refresh_tournament_live,
     )
+    from app.domain.match_pick_lock import refresh_scoreboard_for_pick, should_refresh_scoreboard
     from app.models import TournamentDay
 
-    live_enabled = tournament_is_live(tour)
+    from app.domain.venue_tz import remember_tournament_tz
+
+    remember_tournament_tz(tour)
+    live_enabled = should_refresh_scoreboard(tour) or tournament_is_live(tour)
     if live_enabled:
-        refresh_tournament_live(db, tour.id, min_interval_sec=20, settle=True)
+        refresh_scoreboard_for_pick(db, tour.id)
 
     day_rows = list(
         db.scalars(
@@ -421,7 +484,7 @@ def _open_play_matchday_preview(
     all_matches = [
         m
         for m in db.scalars(select(Match).where(Match.tournament_id == tour.id))
-        if (m.discipline or "singles").lower() != "doubles"
+        if (m.discipline or "singles").lower() != "doubles" and is_displayable_match(m)
     ]
     day_row = next((d for d in day_rows if int(d.t) == int(day_index)), None)
     pick_matches = [m for m in all_matches if int(m.day_index) == int(day_index)]
@@ -476,6 +539,288 @@ def _open_play_matchday_preview(
     }
 
 
+def _segment_date(day_row, matches) -> str:
+    if day_row and getattr(day_row, "local_date", None):
+        return day_row.local_date.isoformat()
+    from app.domain.singles_segments import segment_open_date
+
+    opened = segment_open_date(matches)
+    return opened.isoformat() if opened else ""
+
+
+def _match_play_iso(m) -> str:
+    from app.domain.play_day import match_play_date, qiu_play_date
+
+    played = qiu_play_date(m) or match_play_date(m)
+    return played.isoformat() if played else ""
+
+
+def _board_dates(matches, fallback: str) -> list:
+    dates = []
+    undated = False
+    for m in matches or []:
+        iso = _match_play_iso(m)
+        if iso:
+            dates.append(iso)
+        else:
+            undated = True
+    uniq = sorted(set(dates))
+    if (undated or not uniq) and fallback and fallback not in uniq:
+        uniq.append(fallback)
+        uniq.sort()
+    return uniq
+
+
+def _matches_on_date(matches, date_key: str, fallback: str):
+    dated = [(m, _match_play_iso(m)) for m in matches or []]
+    on_day = [m for m, iso in dated if iso == date_key]
+    if on_day:
+        return on_day
+    if not any(iso for _, iso in dated) and date_key == fallback:
+        return list(matches or [])
+    undated = [m for m, iso in dated if not iso]
+    if undated and date_key == fallback:
+        return undated
+    return []
+
+
+@router.get("/entries/me/pick-slate")
+def my_pick_slate(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """按日期汇总当前可选项：系统根据拆分方案给出当天该选的赛事，不需玩家自己挑站。"""
+    from datetime import date as _date
+
+    from app.domain.day_labels import day_label_for, is_qual_day
+    from app.domain.entry_ops import tournament_is_open_play
+    from app.domain.live_sync import (
+        current_week_tournaments,
+        format_cn_date,
+        is_displayable_match,
+        live_doubles_match_payload,
+        live_match_payload,
+    )
+    from app.domain.singles_segments import opens_qualifying, segment_label_for_matches
+    from app.domain.venue_tz import remember_tournament_tz
+    from app.models import DoublesEntry, TournamentDay
+
+    today = _date.today()
+    boards = []
+
+    entries = list(
+        db.scalars(select(Entry).where(Entry.user_id == user.id, Entry.status == "alive"))
+    )
+    seen_tours = set()
+    for entry in entries:
+        tour = db.get(Tournament, entry.tournament_id)
+        if not tour:
+            continue
+        remember_tournament_tz(tour)
+        seen_tours.add(tour.id)
+        day_rows = list(
+            db.scalars(
+                select(TournamentDay)
+                .where(TournamentDay.tournament_id == tour.id)
+                .order_by(TournamentDay.t.asc())
+            )
+        )
+        all_matches = [
+            m
+            for m in db.scalars(select(Match).where(Match.tournament_id == tour.id))
+            if (m.discipline or "singles").lower() != "doubles"
+        ]
+        pick_matches, day_row, _, can_pick, reason = _entry_pick_slate(
+            entry, tour, all_matches, day_rows
+        )
+        display = [m for m in (pick_matches or []) if is_displayable_match(m)]
+        local = _segment_date(day_row, display)
+        if not local and not display:
+            continue
+        is_qual = bool(day_row and is_qual_day(day_row)) or (
+            display and all((m.start_hint or "").upper().startswith("Q") for m in display)
+        )
+        if is_qual and not opens_qualifying(tour.level or ""):
+            continue
+        round_label = (day_row.round_label if day_row else "") or ""
+        boards.append(
+            {
+                "kind": "singles",
+                "date": local,
+                "tournamentId": tour.id,
+                "tournamentName": tour.name,
+                "tour": tour.tour,
+                "level": tour.level,
+                "entryId": entry.id,
+                "draw": entry.draw,
+                "dayIndex": int(entry.day_index or 0),
+                "dayLabel": day_label_for(day_rows, int(entry.day_index or 0)),
+                "segmentLabel": segment_label_for_matches(
+                    display, all_matches=all_matches, level=tour.level or "250"
+                )
+                or ("资格赛" if is_qual else "正赛"),
+                "canPick": bool(can_pick),
+                "pickBlockedReason": reason or "",
+                "matchCount": len(display),
+                "matches": display,
+                "matchPayloads": [
+                    live_match_payload(m, round_label=round_label) for m in display
+                ],
+                "href": f"#/pick?entryId={entry.id}&tournamentId={tour.id}",
+            }
+        )
+
+    for tour in current_week_tournaments(db, today=today):
+        if tour.id in seen_tours:
+            continue
+        open_play, _ = tournament_is_open_play(tour, today=today, db=db)
+        if not open_play:
+            continue
+        remember_tournament_tz(tour)
+        day_rows = list(
+            db.scalars(
+                select(TournamentDay)
+                .where(TournamentDay.tournament_id == tour.id)
+                .order_by(TournamentDay.t.asc())
+            )
+        )
+        main_days = [d for d in day_rows if not is_qual_day(d)]
+        if not main_days:
+            continue
+        first = main_days[0]
+        matches = [
+            m
+            for m in db.scalars(select(Match).where(Match.tournament_id == tour.id))
+            if (m.discipline or "singles").lower() != "doubles"
+            and int(m.day_index or 0) == int(first.t)
+            and is_displayable_match(m)
+        ]
+        local = _segment_date(first, matches)
+        if not local:
+            continue
+        boards.append(
+            {
+                "kind": "singles",
+                "date": local,
+                "tournamentId": tour.id,
+                "tournamentName": tour.name,
+                "tour": tour.tour,
+                "level": tour.level,
+                "entryId": "",
+                "draw": "main",
+                "dayIndex": int(first.t),
+                "dayLabel": day_label_for(day_rows, int(first.t)),
+                "segmentLabel": segment_label_for_matches(
+                    matches, all_matches=matches, level=tour.level or "250"
+                )
+                or "正赛",
+                "canPick": True,
+                "pickBlockedReason": "",
+                "matchCount": len(matches),
+                "matches": matches,
+                "matchPayloads": [
+                    live_match_payload(m, round_label=first.round_label or "") for m in matches
+                ],
+                "href": f"#/pick?tournamentId={tour.id}",
+            }
+        )
+
+    doubles_rows = list(
+        db.scalars(select(DoublesEntry).where(DoublesEntry.user_id == user.id))
+    )
+    for de in doubles_rows:
+        if (de.status or "") == "withdrawn" or (de.play_status or "alive") == "eliminated":
+            continue
+        tour = db.get(Tournament, de.tournament_id)
+        if not tour:
+            continue
+        remember_tournament_tz(tour)
+        day_index = int(de.day_index or 1)
+        matches = [
+            m
+            for m in db.scalars(
+                select(Match).where(
+                    Match.tournament_id == tour.id,
+                    Match.discipline == "doubles",
+                    Match.day_index == day_index,
+                )
+            )
+            if is_displayable_match(m)
+        ]
+        from app.domain.singles_segments import segment_open_date
+
+        opened = segment_open_date(matches)
+        local = opened.isoformat() if opened else (tour.start_date.isoformat() if tour.start_date else "")
+        if not local:
+            continue
+        boards.append(
+            {
+                "kind": "doubles",
+                "date": local,
+                "tournamentId": tour.id,
+                "tournamentName": tour.name,
+                "tour": tour.tour,
+                "level": tour.level,
+                "entryId": de.id,
+                "draw": "doubles",
+                "dayIndex": day_index,
+                "dayLabel": f"双打第{day_index}段",
+                "segmentLabel": f"双打第{day_index}段",
+                "canPick": (de.play_status or "alive") == "alive",
+                "pickBlockedReason": "",
+                "matchCount": len(matches),
+                "matches": matches,
+                "matchPayloads": [
+                    live_doubles_match_payload(m, round_label=f"双打第{day_index}段")
+                    for m in matches
+                ],
+                "href": f"#/doubles-pick?tournamentId={tour.id}",
+            }
+        )
+
+    by_date = {}
+    for board in boards:
+        source_matches = board.pop("matches", []) or []
+        payloads = board.pop("matchPayloads", []) or []
+        payload_by_id = {str(p.get("id") or ""): p for p in payloads}
+        fallback = board.get("date") or ""
+        if not source_matches and not board.get("canPick"):
+            continue
+        dated = [_match_play_iso(m) for m in source_matches]
+        fully_dated = bool(source_matches) and all(dated)
+        keys = sorted({d for d in dated if d}) if fully_dated else ([fallback] if fallback else [])
+        for key in keys:
+            day_matches = (
+                _matches_on_date(source_matches, key, fallback) if fully_dated else source_matches
+            )
+            if not day_matches and source_matches:
+                continue
+            item = dict(board)
+            item["date"] = key
+            item["matches"] = [
+                payload_by_id[m.id] for m in day_matches if m.id in payload_by_id
+            ]
+            item["matchCount"] = len(item["matches"])
+            if not item["matches"] and not item.get("canPick"):
+                continue
+            by_date.setdefault(key, []).append(item)
+    dates = []
+    for key in sorted(by_date):
+        try:
+            label = format_cn_date(_date.fromisoformat(key))
+        except ValueError:
+            label = key
+        dates.append({"date": key, "label": label, "boards": by_date[key]})
+    default = ""
+    today_s = today.isoformat()
+    if any(d["date"] == today_s for d in dates):
+        default = today_s
+    elif dates:
+        upcoming = [d["date"] for d in dates if d["date"] >= today_s]
+        default = upcoming[0] if upcoming else dates[-1]["date"]
+    return {"today": today_s, "defaultDate": default, "dates": dates}
+
+
 @router.get("/entries/me/active/matchday")
 def active_matchday(
     entryId: Optional[str] = Query(default=None),
@@ -516,16 +861,16 @@ def active_matchday(
     else:
         entry = _resolve_entry(db, user, entryId, tournament_id=tid)
     tour = db.get(Tournament, entry.tournament_id)
-    from app.domain.live_sync import (
-        current_round_matches,
-        live_match_payload,
-        tournament_is_live,
-        refresh_tournament_live,
-    )
+    from app.domain.venue_tz import remember_tournament_tz
 
-    live_enabled = bool(tour and tournament_is_live(tour))
+    if tour:
+        remember_tournament_tz(tour)
+    from app.domain.live_sync import live_match_payload, tournament_is_live
+    from app.domain.match_pick_lock import refresh_scoreboard_for_pick, should_refresh_scoreboard
+
+    live_enabled = bool(tour and (should_refresh_scoreboard(tour) or tournament_is_live(tour)))
     if live_enabled:
-        refresh_tournament_live(db, entry.tournament_id, min_interval_sec=20, settle=True)
+        refresh_scoreboard_for_pick(db, entry.tournament_id)
         db.refresh(entry)
 
     from app.domain.consumed import consumed_players_ordered
@@ -573,25 +918,52 @@ def active_matchday(
         for m in db.scalars(select(Match).where(Match.tournament_id == entry.tournament_id))
         if (m.discipline or "singles").lower() != "doubles"
     ]
-    day_row = next((d for d in day_rows if int(d.t) == int(entry.day_index)), None)
-    pick_matches = [m for m in all_matches if int(m.day_index) == int(entry.day_index)]
-    live_slate, live_day = ([], None)
-    if live_enabled:
-        live_slate, live_day = current_round_matches(all_matches, day_rows)
-        if live_slate:
-            pick_matches = live_slate
-            if live_day:
-                day_row = live_day
-    round_label = day_row.round_label if day_row else ""
-    live_round = (live_day.round_label if live_day else "") or round_label
+    pick_matches, day_row, live_day, can_pick, pick_blocked = _entry_pick_slate(
+        entry, tour, all_matches, day_rows
+    )
+    from app.domain.live_sync import current_round_matches, pick_date_label, qualifying_unfinished
+    from app.domain.match_schedule import infer_match_round_label, is_qual_match_row
+
+    display_matches = list(pick_matches)
+    display_day = day_row
+    unfinished_qual = qualifying_unfinished(all_matches, day_rows)
+    if not display_matches and unfinished_qual:
+        display_matches, qual_day = current_round_matches(all_matches, day_rows)
+        if qual_day:
+            display_day = qual_day
+    is_qualifying = bool(display_matches) and all(is_qual_match_row(m) for m in display_matches)
+    if not display_matches:
+        is_qualifying = bool(display_day and is_qual_day(display_day))
+    fallback_round = display_day.round_label if display_day else ""
+    inferred_rounds = [
+        infer_match_round_label(m, fallback="" if is_qualifying else fallback_round)
+        for m in display_matches
+    ]
+    round_label = next((lab for lab in inferred_rounds if lab), "") or fallback_round
+    if is_qualifying and not str(round_label).upper().startswith("Q"):
+        round_label = infer_match_round_label(display_matches[0], "Q1") if display_matches else "Q1"
+    fallback_date = display_day.local_date if display_day and display_day.local_date else None
+    # 有开赛时间时以场次日期为准；资格赛否则再回退到比赛日
+    date_label, local_date = pick_date_label(display_matches, fallback_date)
+    draw_label = "资格赛" if is_qualifying else "正赛"
+    day_label = f"{draw_label}{round_label}" if is_qualifying else (
+        day_label_for(day_rows, int(day_row.t if day_row else entry.day_index or 0))
+    )
+    live_round = round_label or ((live_day.round_label if live_day else "") or "")
     last_sync = max((int(m.last_synced_at_ms or 0) for m in all_matches), default=0)
-    match_rows = [live_match_payload(m, round_label=round_label or "") for m in pick_matches]
+    # 正赛选手资格赛期间不能选，但仍展示当日资格赛签表
+    board_matches = display_matches or pick_matches
+    match_rows = [live_match_payload(m, round_label=round_label or "") for m in board_matches]
     live_view = pick_matches
     return {
         "entry": {
             **entry_to_dict(entry, tour.name if tour else "", days=day_rows),
             "tour": tour.tour if tour else "",
+            "canPick": can_pick,
+            "pickBlockedReason": pick_blocked,
         },
+        "canPick": can_pick,
+        "pickBlockedReason": pick_blocked,
         "entryOptions": entry_options,
         "live": {
             "enabled": live_enabled,
@@ -601,17 +973,19 @@ def active_matchday(
             "scheduled": sum(1 for m in live_view if m.status == "scheduled"),
             "finished": sum(1 for m in live_view if m.status == "finished"),
             "roundLabel": live_round or round_label or "",
-            "dayLabel": day_label_for(day_rows, int(live_day.t)) if live_day else "",
+            "dayLabel": day_label,
             "sameAsPickDay": True,
             "matches": [],
         },
         "matchDay": {
             "tournamentId": entry.tournament_id,
             "dayIndex": int(day_row.t) if day_row else entry.day_index,
-            "dayLabel": day_label_for(day_rows, int(day_row.t if day_row else entry.day_index or 0)),
-            "localDate": day_row.local_date.isoformat() if day_row and day_row.local_date else "",
+            "dayLabel": day_label,
+            "drawLabel": draw_label,
+            "localDate": local_date,
+            "dateLabel": date_label,
             "roundLabel": round_label,
-            "isQualifying": bool(day_row and is_qual_day(day_row)),
+            "isQualifying": is_qualifying,
             "matches": match_rows,
         },
         "consumedPlayerIds": [c.player_id for c in consumed],
@@ -622,7 +996,7 @@ def active_matchday(
             }
             for c in consumed
         ],
-        "currentPick": _pick_payload(pick, pick_matches) if pick else None,
+        "currentPick": _pick_payload(pick, all_matches) if pick else None,
     }
 
 
@@ -643,7 +1017,12 @@ def submit_pick(
         create_open_play=bool(tid and not body.entryId),
     )
     tour = db.get(Tournament, entry.tournament_id)
-    from app.domain.live_sync import current_round_matches, tournament_is_live
+    from app.domain.match_pick_lock import match_unpickable_reason, refresh_scoreboard_for_pick
+    from app.domain.venue_tz import remember_tournament_tz
+
+    if tour:
+        remember_tournament_tz(tour)
+        refresh_scoreboard_for_pick(db, tour.id)
     from app.models import TournamentDay
 
     all_matches = [
@@ -651,19 +1030,16 @@ def submit_pick(
         for m in db.scalars(select(Match).where(Match.tournament_id == entry.tournament_id))
         if (m.discipline or "singles").lower() != "doubles"
     ]
-    if tour and tournament_is_live(tour):
-        days = list(
-            db.scalars(
-                select(TournamentDay)
-                .where(TournamentDay.tournament_id == entry.tournament_id)
-                .order_by(TournamentDay.t.asc())
-            )
+    days = list(
+        db.scalars(
+            select(TournamentDay)
+            .where(TournamentDay.tournament_id == entry.tournament_id)
+            .order_by(TournamentDay.t.asc())
         )
-        matches, _ = current_round_matches(all_matches, days)
-        if not matches:
-            matches = [m for m in all_matches if int(m.day_index) == int(entry.day_index)]
-    else:
-        matches = [m for m in all_matches if int(m.day_index) == int(entry.day_index)]
+    )
+    matches, _, _, can_pick, pick_blocked = _entry_pick_slate(entry, tour, all_matches, days)
+    if not can_pick:
+        raise HTTPException(status_code=400, detail=pick_blocked or "当前不能选人")
     by_id = {m.id: m for m in matches}
     consumed_ids = {
         c.player_id
@@ -675,8 +1051,9 @@ def submit_pick(
         raise HTTPException(status_code=400, detail="主选不合法")
     if body.main.playerId in consumed_ids:
         raise HTTPException(status_code=400, detail="主选球员已在消耗池中")
-    if main_m.status == "in_progress":
-        raise HTTPException(status_code=400, detail="主选比赛已开赛，不可再选")
+    blocked = match_unpickable_reason(main_m, role="主选比赛")
+    if blocked:
+        raise HTTPException(status_code=400, detail=blocked)
 
     alt_match_id = None
     alt_player_id = None
@@ -691,8 +1068,9 @@ def submit_pick(
             raise HTTPException(status_code=400, detail="备选不能与主选为同一人")
         if body.alt.playerId in consumed_ids:
             raise HTTPException(status_code=400, detail="备选球员已在消耗池中")
-        if alt_m.status == "in_progress":
-            raise HTTPException(status_code=400, detail="备选比赛已开赛，不可再选")
+        blocked = match_unpickable_reason(alt_m, role="备选比赛")
+        if blocked:
+            raise HTTPException(status_code=400, detail=blocked)
         alt_match_id = body.alt.matchId
         alt_player_id = body.alt.playerId
         use_alt = bool(body.useAltOnOpponentChange)
@@ -709,6 +1087,9 @@ def submit_pick(
 
     pick.main_match_id = body.main.matchId
     pick.main_player_id = body.main.playerId
+    from app.domain.pick_resolution import opponent_player_id
+
+    pick.main_opponent_id = opponent_player_id(main_m, body.main.playerId)
     pick.alt_match_id = alt_match_id
     pick.alt_player_id = alt_player_id
     pick.use_alt_on_opponent_change = use_alt

@@ -302,6 +302,26 @@ def test_champion_mode_calendar_year_only():
     assert all(c.key != "a25" for c in out.counted)
 
 
+def test_live_qual_before_calendar_start_counts():
+    as_of = date(2027, 1, 1)
+    live = R(
+        key="brisbane-qual",
+        points=13,
+        tour="WTA",
+        level="500",
+        name="布里斯班",
+        start_date=date(2027, 1, 4),
+        end_date=as_of,
+        live=True,
+    )
+    world = compute_season_total([live], as_of=as_of, gs_events=[], tour="WTA", mode="world")
+    champ = compute_season_total(
+        [live], as_of=as_of, gs_events=[], tour="WTA", mode="champion"
+    )
+    assert world.total == 13
+    assert champ.total == 13
+
+
 def test_live_week_counts_in_champion_and_world():
     as_of = date(2026, 8, 20)
     finished = R(

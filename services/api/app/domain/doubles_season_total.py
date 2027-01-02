@@ -105,7 +105,7 @@ def collect_team_results(
     calendar_year_only: bool = False,
     race_year: bool = False,
 ) -> List[DoublesResultRow]:
-    """组合成绩。ATP：自然年；WTA Race：近似用滚动至 today 的赛季窗（简化）。"""
+    """组合成绩。ATP：自然年；WTA Race：与单打冠军榜同口径（当年 1/1→as_of）。"""
     today = today or date.today()
     tour_u = (tour or "ATP").upper()
     lo, hi = sorted((int(user_a_id), int(user_b_id)))
@@ -125,10 +125,20 @@ def collect_team_results(
         if calendar_year_only and t.end_date.year != today.year:
             continue
         if race_year:
-            # Race Year 简化：当前自然年（不含严格 Finals 边界；后续可精细化）
-            if t.end_date.year != today.year:
+            # Race Year = 冠军年：完赛站 end_date 落在 [1/1, as_of]；进行中站 start 同年且未结束
+            start = t.start_date or t.end_date
+            end = t.end_date
+            if not end or start > today:
                 continue
-            # 组合 Race 不含 125：用 level 粗滤
+            if start.year > today.year:
+                continue
+            live = bool(start and start <= today <= end)
+            if live:
+                if not (start.year == today.year):
+                    continue
+            else:
+                if not (end.year == today.year and end <= today):
+                    continue
             lv = (t.level or "").upper()
             if lv in ("125", "CHALLENGER"):
                 continue

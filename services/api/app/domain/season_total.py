@@ -305,7 +305,8 @@ def result_applicable(row: ResultRow, as_of: date, *, mode: str) -> bool:
     end = row.end_date
     if not end:
         return False
-    if start and start > as_of:
+    # 资格赛可能早于赛历开赛日；进行中即时分仍计入
+    if start and start > as_of and not row.live:
         return False
 
     if mode_u == MODE_CHAMPION:
@@ -313,11 +314,16 @@ def result_applicable(row: ResultRow, as_of: date, *, mode: str) -> bool:
         if start and start.year > anchor_year:
             return False
         if row.live:
-            return bool(start and start.year == anchor_year and end >= as_of)
+            year_ok = (not start) or start.year == anchor_year or (
+                start > as_of and as_of.year == anchor_year
+            )
+            return bool(year_ok and end >= as_of)
         return end.year == anchor_year and end <= as_of
 
     wstart, _ = window_bounds(as_of, weeks=WEEKS, mode=MODE_WORLD)
     if row.live:
+        if start and start > as_of:
+            return bool(end >= as_of)
         return bool(start and start > wstart and start <= as_of)
     return bool(start and wstart < end <= as_of)
 

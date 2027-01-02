@@ -7,7 +7,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.crawl.types import MatchEvent
-from app.models import DailyPick, Match
+from app.models import DailyPick, DoublesDailyPick, Match
 
 
 def apply_match_events(
@@ -76,6 +76,20 @@ def _lock_picks_for_match(db: Session, match_id: str) -> int:
     )
     n = 0
     for p in picks:
+        if not p.locked:
+            p.locked = True
+            n += 1
+    doubles = list(
+        db.scalars(
+            select(DoublesDailyPick).where(
+                or_(
+                    DoublesDailyPick.main_match_id == match_id,
+                    DoublesDailyPick.alt_match_id == match_id,
+                )
+            )
+        )
+    )
+    for p in doubles:
         if not p.locked:
             p.locked = True
             n += 1

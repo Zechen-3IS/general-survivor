@@ -285,6 +285,10 @@ def _materialize_event(
         t.start_date = ev.start_date
         t.end_date = ev.end_date
         t.days = days_n
+        t.bye_n = 0
+        t.doubles_bye_n = 0
+        if hasattr(t, "qual_bye_n"):
+            t.qual_bye_n = 0
         t.score_ladder_json = json.dumps(score)
         t.prize_ladder_json = json.dumps(prize)
         t.candidate_capacity = max(1, int(capacity * 0.75))
@@ -304,7 +308,7 @@ def _materialize_event(
             start_date=ev.start_date,
             end_date=ev.end_date,
             days=days_n,
-            bye_n=rng.choice([0, 0, 2, 4]) if _norm_level(ev.level) in ("GS", "1000") else 0,
+            bye_n=0,
             entry_count=0,
             candidate_capacity=max(1, int(capacity * 0.75)),
             blurb="",

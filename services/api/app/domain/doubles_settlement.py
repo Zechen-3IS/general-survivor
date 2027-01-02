@@ -75,6 +75,21 @@ def doubles_match_days(db: Session, tournament_id: str) -> List[int]:
     return sorted({int(d) for d in rows if d is not None})
 
 
+def doubles_segment_finished(db: Session, tournament_id: str, day_index: int) -> bool:
+    rows = list(
+        db.scalars(
+            select(Match).where(
+                Match.tournament_id == tournament_id,
+                Match.discipline == "doubles",
+                Match.day_index == int(day_index),
+            )
+        )
+    )
+    if not rows:
+        return False
+    return all((m.status or "") == "finished" for m in rows)
+
+
 def next_doubles_day(db: Session, tournament_id: str, day_index: int) -> Optional[int]:
     days = doubles_match_days(db, tournament_id)
     if not days:
@@ -210,6 +225,8 @@ def _grant_doubles_champion_cards(db: Session, de: DoublesEntry) -> None:
 
 
 def _advance_doubles(db: Session, de: DoublesEntry, settle_day: int) -> Optional[int]:
+    if not doubles_segment_finished(db, de.tournament_id, settle_day):
+        return None
     nxt = next_doubles_day(db, de.tournament_id, settle_day)
     if nxt is None:
         if int(de.day_index or 0) == int(settle_day) and de.status == "paired":
@@ -252,7 +269,56 @@ def settle_doubles_entry_day(
         )
     )
     now = int(time.time() * 1000)
+
+    # 首日轮空
+    if not pick and bool(getattr(de, "has_day1_bye", False)):
+        days = doubles_match_days(db, de.tournament_id)
+        first = days[0] if days else 1
+        if int(settle_day) == int(first):
+            base_s = doubles_day_points(db, de.tournament_id, settle_day)
+            personal = float(base_s)
+            coeff_pts = apply_day_points(base_s, 1.0)
+            result = existing or DoublesDayResult(
+                doubles_entry_id=de.id, day_index=settle_day
+            )
+            if not existing:
+                db.add(result)
+            result.outcome = "survived"
+            result.effective_match_id = ""
+            result.effective_team_id = ""
+            result.effective_team_name = "轮空"
+            result.coeff = 1.0
+            result.personal_points = personal
+            result.coeff_points = coeff_pts
+            result.message = (
+                f"双打首日轮空，幸存第 {settle_day} 日"
+                f"（个人 {personal:g}，系数 1→{coeff_pts:g}）"
+            )
+            result.settled_at_ms = now
+            de.personal_points = personal
+            de.coeff_points = coeff_pts
+            _advance_doubles(db, de, settle_day)
+            if de.pair_id:
+                sync_team_points_for_pair(db, de.pair_id)
+            return {
+                "doublesEntryId": de.id,
+                "dayIndex": settle_day,
+                "outcome": "survived",
+                "personalPoints": personal,
+                "coeffPoints": coeff_pts,
+                "coeff": 1.0,
+                "message": result.message,
+                "bye": True,
+            }
+
     if not pick:
+        if not doubles_segment_finished(db, de.tournament_id, settle_day):
+            return {
+                "doublesEntryId": de.id,
+                "dayIndex": settle_day,
+                "outcome": "pending",
+                "message": "未提交双打选人",
+            }
         if _day_teams_all_consumed(db, de, settle_day):
             scored = forced_suicide_doubles_points(db, de, settle_day)
             points = scored["total"]
@@ -288,19 +354,26 @@ def settle_doubles_entry_day(
             "message": "未提交双打选人",
         }
 
-    match = db.get(Match, pick.main_match_id)
-    if not match or (match.discipline or "singles") != "doubles":
+    from app.domain.pick_resolution import resolve_doubles_effective
+
+    main_match = db.get(Match, pick.main_match_id)
+    if not main_match or (main_match.discipline or "singles") != "doubles":
         return None
-    if match.status != "finished" or not (match.winner_team_id or match.winner_player_id):
+    alt_match = db.get(Match, pick.alt_match_id) if pick.alt_match_id else None
+    effective, pending = resolve_doubles_effective(pick, main_match, alt_match)
+    if pending:
         return {
             "doublesEntryId": de.id,
             "dayIndex": settle_day,
             "outcome": "pending",
-            "message": "主选双打尚未完赛",
+            "message": pending,
         }
+    if not effective:
+        return None
 
+    match = effective.match
+    eff_team = effective.team_id
     winner = match.winner_team_id or ""
-    # 兼容：若只写了 winner_player_id，映射到所在组合
     if not winner and match.winner_player_id:
         wid = match.winner_player_id
         if wid in (match.player_a_id, match.player_a2_id):
@@ -308,10 +381,12 @@ def settle_doubles_entry_day(
         elif wid in (match.player_b_id, match.player_b2_id):
             winner = match.team_b_id or ""
 
-    won = winner == pick.main_team_id
+    won = winner == eff_team
     base_s = doubles_day_points(db, de.tournament_id, settle_day)
+    # 系数仍按双方主选判定（规则：只看主选）
     coeff = _coeff_for_day(db, de, settle_day, pick)
-    name = _team_label(match, pick.main_team_id)
+    name = _team_label(match, eff_team)
+    label = "备选" if effective.used_alt else "主选"
     result = existing or DoublesDayResult(doubles_entry_id=de.id, day_index=settle_day)
     if not existing:
         db.add(result)
@@ -321,27 +396,30 @@ def settle_doubles_entry_day(
         coeff_pts = apply_day_points(base_s, coeff)
         result.outcome = "survived"
         result.effective_match_id = match.id
-        result.effective_team_id = pick.main_team_id
+        result.effective_team_id = eff_team
         result.effective_team_name = name
         result.coeff = coeff
         result.personal_points = personal
         result.coeff_points = coeff_pts
-        result.message = (
-            f"主选 {name} 获胜，幸存第 {settle_day} 日"
+        msg = (
+            f"{label} {name} 获胜，幸存第 {settle_day} 日"
             f"（个人 {personal:g}，系数 {coeff:g}→{coeff_pts:g}）"
         )
+        if effective.used_alt:
+            msg = f"{effective.reason} · " + msg
+        result.message = msg
         result.settled_at_ms = now
         already = db.scalar(
             select(DoublesConsumedTeam).where(
                 DoublesConsumedTeam.doubles_entry_id == de.id,
-                DoublesConsumedTeam.team_id == pick.main_team_id,
+                DoublesConsumedTeam.team_id == eff_team,
             )
         )
         if not already:
             db.add(
                 DoublesConsumedTeam(
                     doubles_entry_id=de.id,
-                    team_id=pick.main_team_id,
+                    team_id=eff_team,
                     team_name=name,
                     note=f"第 {settle_day} 日幸存消耗",
                 )
@@ -360,6 +438,7 @@ def settle_doubles_entry_day(
             "coeffPoints": coeff_pts,
             "coeff": coeff,
             "message": result.message,
+            "usedAlt": effective.used_alt,
         }
 
     # 出局：个人/系数线均落到上一存活日对应分（系数线用上一日本人已记账的 coeff 累计逻辑：
@@ -380,12 +459,15 @@ def settle_doubles_entry_day(
     coeff_pts = float(prev_row.coeff_points) if prev_row else float(prev)
     result.outcome = "eliminated"
     result.effective_match_id = match.id
-    result.effective_team_id = pick.main_team_id
+    result.effective_team_id = eff_team
     result.effective_team_name = name
     result.coeff = coeff
     result.personal_points = personal
     result.coeff_points = coeff_pts
-    result.message = f"主选 {name} 落败，出局（个人 {personal:g}，组合线 {coeff_pts:g}）"
+    elim_msg = f"{label} {name} 落败，出局（个人 {personal:g}，组合线 {coeff_pts:g}）"
+    if effective.used_alt:
+        elim_msg = f"{effective.reason} · " + elim_msg
+    result.message = elim_msg
     result.settled_at_ms = now
     de.play_status = "eliminated"
     de.personal_points = personal
@@ -400,6 +482,7 @@ def settle_doubles_entry_day(
         "personalPoints": personal,
         "coeffPoints": coeff_pts,
         "message": result.message,
+        "usedAlt": effective.used_alt,
     }
 
 
@@ -435,23 +518,91 @@ def recompute_doubles_prizes(db: Session, tournament_id: str) -> List[dict]:
     for r in results:
         by_day.setdefault(int(r.day_index), []).append(r)
 
+    from app.domain.doubles_segments import match_round_of
+    from app.domain.official_ladder import to_game_prize
+    from app.domain.prize_pool import entry_gets_day_prize, load_pap_prizes, unit_prize_usd
+    from app.models import TournamentDay
+
+    pap_prizes = load_pap_prizes(db, tournament_id, discipline="doubles")
+    tour = db.get(Tournament, tournament_id)
+    local = tour.start_date if tour and tour.start_date else None
+    dbl_matches = list(
+        db.scalars(
+            select(Match).where(
+                Match.tournament_id == tournament_id,
+                Match.discipline == "doubles",
+            )
+        )
+    )
+    all_dbl_entries = list(
+        db.scalars(
+            select(DoublesEntry).where(DoublesEntry.tournament_id == tournament_id)
+        )
+    )
+    fake_days: List[TournamentDay] = []
+    for day_i in doubles_match_days(db, tournament_id):
+        group = [m for m in dbl_matches if int(m.day_index or 0) == int(day_i)]
+        rnd = match_round_of(group[0]) if group else ""
+        fake_days.append(
+            TournamentDay(
+                tournament_id=tournament_id,
+                t=int(day_i),
+                local_date=local,
+                round_label=(rnd or "R32")[:16],
+                s_points=0,
+                p_prize=0,
+                note="",
+            )
+        )
+
     paid: List[dict] = []
     for day_i in sorted(by_day):
-        pot = doubles_day_prize(db, tournament_id, day_i)
+        new_pot = None
+        if pap_prizes and fake_days:
+            day_row = next((d for d in fake_days if int(d.t) == int(day_i)), None)
+            if day_row is not None:
+                unit = unit_prize_usd(day_row, days=fake_days, prizes=pap_prizes)
+                first_seg = int(day_i) == int(fake_days[0].t)
+                if first_seg:
+                    n = len(all_dbl_entries)
+                else:
+                    prev = max((int(d.t) for d in fake_days if int(d.t) < int(day_i)), default=0)
+                    n = 0
+                    if prev:
+                        prev_ids = {
+                            r.doubles_entry_id
+                            for r in results
+                            if int(r.day_index) == prev
+                            and (r.outcome or "") in ("survived", "revived")
+                        }
+                        n = sum(1 for did in prev_ids if did in by_id)
+                new_pot = float(to_game_prize(unit * n)) if unit > 0 and n > 0 else 0.0
+        pot = float(new_pot) if new_pot is not None else doubles_day_prize(db, tournament_id, day_i)
         if pot <= 0:
             continue
+        first_day = bool(fake_days) and int(day_i) == int(fake_days[0].t)
         eligible: List[DoublesEntry] = []
         seen: set[str] = set()
         for r in by_day[day_i]:
             e = by_id.get(r.doubles_entry_id)
             if not e or e.id in seen:
                 continue
-            if not day_survived_gets_prize(
-                outcome=r.outcome,
-                revive_used=bool(e.revive_used),
-                revive_out_day=e.revive_out_day,
-                day_index=day_i,
-            ):
+            if new_pot is not None:
+                ok = entry_gets_day_prize(
+                    outcome=r.outcome,
+                    first_day=first_day,
+                    revive_used=bool(e.revive_used),
+                    revive_out_day=e.revive_out_day,
+                    day_index=day_i,
+                )
+            else:
+                ok = day_survived_gets_prize(
+                    outcome=r.outcome,
+                    revive_used=bool(e.revive_used),
+                    revive_out_day=e.revive_out_day,
+                    day_index=day_i,
+                )
+            if not ok:
                 continue
             seen.add(e.id)
             eligible.append(e)
