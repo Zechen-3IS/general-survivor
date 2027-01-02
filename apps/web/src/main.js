@@ -165,6 +165,7 @@ function drawLabelZh(draw) {
   if (d === 'qual') return '资格赛';
   if (d === 'main') return '正赛';
   if (d === 'pending') return '待分签';
+  if (d === 'doubles') return '双打';
   return '';
 }
 
@@ -173,6 +174,10 @@ function entryStatusZh(status) {
   if (s === 'alive') return '在局';
   if (s === 'eliminated') return '已出局';
   if (s === 'withdrawn' || s === 'withdraw') return '已退赛';
+  if (s === 'paired') return '已配对';
+  if (s === 'pending_pair') return '待配对';
+  if (s === 'eligible') return '待选队友';
+  if (s === 'failed_pair') return '配对未成';
   return '';
 }
 
@@ -604,10 +609,12 @@ function formatBoardRow(row) {
     const result = cell.result || null;
     const pick = cell.pick || null;
     const outcome = result ? result.outcome : '';
-    const name =
-      (pick && (pick.playerName || pick.playerId)) ||
-      (result && result.playerName) ||
-      '';
+    const revealed = cell.picksRevealed !== false;
+    const name = revealed
+      ? (pick && (pick.playerName || pick.playerId)) ||
+        (result && result.playerName) ||
+        ''
+      : '';
     let mark = '—';
     let markClass = 'mark-empty';
     if (outcome === 'survived') {
@@ -622,12 +629,13 @@ function formatBoardRow(row) {
     }
     return {
       dayLabel: cell.dayLabel || `D${cell.dayIndex}`,
-      playerName: name || (mark === '—' ? '未选' : '—'),
-      mark,
+      playerName: revealed ? name || (mark === '—' ? '未选' : '—') : '',
+      mark: revealed ? mark : '',
       markClass,
-      hasPick: !!name,
-      outcome,
-      points: result && result.points != null ? result.points : null,
+      hasPick: revealed && !!name,
+      outcome: revealed ? outcome : '',
+      points: revealed && result && result.points != null ? result.points : null,
+      picksRevealed: revealed,
     };
   });
   const pickTrail = timeline.filter((c) => c.outcome || c.hasPick);
@@ -840,7 +848,7 @@ function boardListHtml(rows) {
             <span class="board-rank">${esc(r.rank || i + 1)}</span>
             <span class="board-main">
               <span class="board-name">${esc(r.nickname || r.name || '—')}</span>
-              <span class="board-summary">${esc(r.drawTag)} · ${esc(r.summary)}</span>
+              <span class="board-summary">${esc(r.drawTag)}${r.partnerNickname ? ` · 队友 ${esc(r.partnerNickname)}` : ''} · ${esc(r.summary)}</span>
             </span>
             <span class="board-pts">${esc(r.points ?? r.tournamentPoints ?? 0)}</span>
           </summary>
@@ -858,6 +866,11 @@ function boardListHtml(rows) {
                     )
                     .join('')
                 : '<p class="muted">暂无选人轨迹</p>'
+            }
+            ${
+              (r.timeline || []).some((c) => c.picksRevealed === false)
+                ? '<p class="muted">本轮全部结束后公布选人</p>'
+                : ''
             }
             ${r.trailText ? `<p class="trail-flat muted">${esc(r.trailText)}</p>` : ''}
           </div>
@@ -953,6 +966,48 @@ async function renderPickDay(params = {}) {
         boards: (d.boards || []).filter((b) => String(b.tournamentId || '') === String(tournamentId)),
       }))
       .filter((d) => (d.boards || []).length);
+    if (!dates.length) {
+      const liveRes = await Api.getTournamentLive(tournamentId).catch(() => ({ ok: false, data: {} }));
+      const live = liveRes.ok ? liveRes.data || {} : {};
+      const localDate =
+        live.currentDay?.localDate || live.doublesDay?.localDate || data.today || '';
+      const viewBoards = [];
+      if ((live.matches || []).length) {
+        viewBoards.push({
+          kind: 'singles',
+          tournamentId,
+          tournamentName: live.name || '赛事',
+          tour: live.tour || '',
+          draw: 'main',
+          segmentLabel: live.currentDay?.dayLabel || '当前签表',
+          matchCount: live.matches.length,
+          matches: live.matches,
+          canPick: false,
+          pickBlockedReason: '仅可查看签表',
+        });
+      }
+      if ((live.doublesMatches || []).length) {
+        viewBoards.push({
+          kind: 'doubles',
+          tournamentId,
+          tournamentName: live.name || '赛事',
+          tour: live.tour || '',
+          draw: 'doubles',
+          segmentLabel: live.doublesDay?.dayLabel || '双打签表',
+          matchCount: live.doublesMatches.length,
+          matches: live.doublesMatches,
+          canPick: false,
+          pickBlockedReason: '仅可查看签表',
+        });
+      }
+      if (viewBoards.length && localDate) {
+        dates.push({
+          date: localDate,
+          label: formatCnDateLabel(localDate) || localDate,
+          boards: viewBoards,
+        });
+      }
+    }
     const selected = params.date || data.defaultDate || (dates[0] && dates[0].date) || '';
     const current = dates.find((d) => d.date === selected) || dates[0] || null;
     const boards = current?.boards || [];
@@ -1680,10 +1735,10 @@ async function renderTournament(params) {
   }
   app.innerHTML = shell(`<div class="panel"><p class="muted">加载赛事…</p></div>`, '/');
   try {
-    const [tourRes, boardRes, liveRes] = await Promise.all([
+    const [tourRes, boardRes, doublesBoardRes] = await Promise.all([
       Api.getTournament(id).catch((err) => ({ ok: false, message: err.message })),
       Api.getTournamentBoard(id, true).catch((err) => ({ ok: false, message: err.message })),
-      Api.getTournamentLive(id).catch((err) => ({ ok: false, message: err.message })),
+      Api.getDoublesBoard(id).catch((err) => ({ ok: false, message: err.message })),
     ]);
     if (!tourRes.ok && !boardRes.ok) {
       throw new Error(tourRes.message || boardRes.message || '加载失败');
@@ -1701,45 +1756,12 @@ async function renderTournament(params) {
     const boardPublished = boardData.boardPublished !== false;
     const rawBoard = boardPublished ? boardData.board || boardData.rows || [] : [];
     const rows = rawBoard.map(formatBoardRow);
-    const liveData = liveRes.ok ? liveRes.data || {} : {};
-    const isRealDrawMatch = (m) => {
-      const source = String(m?.source || '').toLowerCase();
-      if (source === 'sim') return false;
-      const names = [
-        m?.playerA,
-        m?.playerB,
-        m?.player_a_name,
-        m?.player_b_name,
-        ...(m?.players || []).map((p) => p?.name),
-        m?.teamA?.label,
-        m?.teamB?.label,
-      ];
-      return !names.some((n) => String(n || '').startsWith('模拟'));
-    };
-    const liveMatches = (liveData.matches || []).filter(isRealDrawMatch);
-    const boardMatches = (boardData.matches || []).filter(isRealDrawMatch);
-    const drawMatches = (liveMatches.length ? liveMatches : boardMatches) || [];
-    const drawRoundCode =
-      liveData.currentDay?.roundLabel ||
-      drawMatches[0]?.roundLabel ||
-      drawMatches[0]?.roundHint ||
-      '';
-    const drawRound =
-      liveData.currentDay?.dayLabel ||
-      drawRoundCode ||
-      drawMatches[0]?.dayLabel ||
-      '';
-    const doublesMatches = (liveData.doublesMatches || []).filter(isRealDrawMatch);
-    const doublesRoundCode =
-      liveData.doublesDay?.roundLabel ||
-      doublesMatches[0]?.roundLabel ||
-      '';
-    const doublesRound =
-      liveData.doublesDay?.dayLabel ||
-      doublesRoundCode ||
-      '';
+    const doublesBoardData = doublesBoardRes.ok ? doublesBoardRes.data || {} : {};
+    const doublesPublished = doublesBoardData.boardPublished !== false;
+    const doublesRows = doublesPublished
+      ? (doublesBoardData.board || []).map(formatBoardRow)
+      : [];
     const track = trackOf(params);
-    const singlesDrawHint = '所有人可查看';
     const entryTotal = boardPublished
       ? boardData.entryTotal ?? rows.length
       : 0;
@@ -1839,25 +1861,16 @@ async function renderTournament(params) {
         <p class="muted" id="revive-hint" style="margin-top:0">加载复活资格…</p>
         <div class="revive-grid" id="revive-cards"></div>
       </div>
-      <div class="panel draw-panel">
-        <div class="draw-panel-head">
-          <div>
-            <h3>单打签表</h3>
-            <p class="muted">${drawMatches.length ? `${esc(drawMatches.length)} 场 · ` : ''}${esc(singlesDrawHint)}</p>
-          </div>
-          ${drawRound ? `<span class="draw-round-pill">${esc(drawRound)}</span>` : ''}
-        </div>
-        ${
-          !liveRes.ok && !drawMatches.length
-            ? `<p class="error">${esc(liveRes.message || '签表加载失败')}</p>`
-            : drawBoardHtml(drawMatches, drawRoundCode || drawRound)
-        }
+      <div class="panel">
+        <p class="muted" style="margin:0">签表请到「选人」页按日期查看。</p>
+        <p style="margin:10px 0 0"><a class="btn ghost" href="${pickScheduleHref(id)}">查看签表与赛程</a></p>
       </div>
       <div class="panel">
         <div class="row" style="justify-content:space-between;margin-bottom:8px">
           <h3 style="margin:0">单打名单</h3>
           <span class="muted">${esc(boardMeta)}</span>
         </div>
+        <p class="muted" style="margin:0 0 8px">本轮全部结束后公布该轮选人。</p>
         ${
           !boardRes.ok
             ? `<p class="error">${esc(boardRes.message || '名单加载失败')}</p>`
@@ -1877,18 +1890,24 @@ async function renderTournament(params) {
         <p class="muted" id="doubles-revive-hint" style="margin-top:0">已出局。可尝试使用双打复活卡。</p>
         <button type="button" class="btn ghost" id="doubles-revive-btn">使用双打复活卡</button>
       </div>
-      <div class="panel draw-panel">
-        <div class="draw-panel-head">
-          <div>
-            <h3>双打签表</h3>
-            <p class="muted">${doublesMatches.length ? `${esc(doublesMatches.length)} 场 · ` : ''}双打无资格赛，仅正赛 · 所有人可查看</p>
-          </div>
-          ${doublesRound ? `<span class="draw-round-pill">${esc(doublesRound)}</span>` : ''}
+      <div class="panel">
+        <p class="muted" style="margin:0">双打签表请到「选人」页查看。双打无资格赛，仅正赛。</p>
+        <p style="margin:10px 0 0"><a class="btn ghost" href="${pickScheduleHref(id)}">查看签表与赛程</a></p>
+      </div>
+      <div class="panel">
+        <div class="row" style="justify-content:space-between;margin-bottom:8px">
+          <h3 style="margin:0">双打名单</h3>
+          <span class="muted">${
+            doublesPublished ? `${esc(doublesBoardData.entryTotal ?? doublesRows.length)} 人` : '名单未公布'
+          }</span>
         </div>
+        <p class="muted" style="margin:0 0 8px">本轮全部结束后公布该轮选人。</p>
         ${
-          doublesMatches.length
-            ? drawBoardHtml(doublesMatches, doublesRoundCode || doublesRound)
-            : `<p class="muted" style="margin:0">正赛开始后公布双打签表。</p>`
+          !doublesBoardRes.ok
+            ? `<p class="error">${esc(doublesBoardRes.message || '双打名单加载失败')}</p>`
+            : doublesPublished
+              ? boardListHtml(doublesRows)
+              : `<p class="muted" style="margin:0">${esc(doublesBoardData.boardPublishReason || '报名截止并完成调剂后公布名单')}</p>`
         }
       </div>
       </div>
@@ -1911,7 +1930,7 @@ async function renderTournament(params) {
     });
 
     bindTrackSwitch(id);
-    fillDoublesTrack(id, { drawReady: doublesMatches.length > 0 });
+    fillDoublesTrack(id);
 
     if (entry && entry.id && entry.status === 'eliminated') {
       fillTournamentRevivePanel(entry.id, () => renderTournament(params));

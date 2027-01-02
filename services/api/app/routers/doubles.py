@@ -100,6 +100,20 @@ def _doubles_match_payload(m: Match) -> dict:
     }
 
 
+@router.get("/tournaments/{tournament_id}/doubles/board")
+def doubles_tournament_board(
+    tournament_id: str,
+    db: Session = Depends(get_db),
+):
+    """本站双打名单、选人记录与分数。该段未全部完赛前不公示选人。"""
+    from app.domain.board_privacy import build_doubles_tournament_board
+
+    t = db.get(Tournament, tournament_id)
+    if not t:
+        raise HTTPException(status_code=404, detail="赛事不存在")
+    return build_doubles_tournament_board(db, tournament_id)
+
+
 @router.get("/tournaments/{tournament_id}/doubles/me")
 def my_doubles_entry(
     tournament_id: str,

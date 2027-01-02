@@ -1269,9 +1269,11 @@ def build_tournament_board(db: Session, tournament_id: str, *, limit: int = 0) -
                     cell["pick"] = pk
         timeline = []
         present_rounds = [(d.round_label or "") for d in days]
+        from app.domain.board_privacy import public_singles_view, redact_timeline, singles_finished_days
         from app.domain.day_labels import build_day_label_map, is_qual_day
 
         label_map = build_day_label_map(days)
+        finished_days = singles_finished_days(matches, [d.t for d in days])
         for d in days:
             cell = by_day.get(d.t) or {}
             timeline.append(
@@ -1287,21 +1289,32 @@ def build_tournament_board(db: Session, tournament_id: str, *, limit: int = 0) -
                     "result": cell.get("result"),
                 }
             )
+        public = public_singles_view(e, results, finished_days)
         board.append(
             {
                 "rank": i,
                 "entryId": e.id,
                 "userId": e.user_id,
                 "nickname": user.nickname if user else f"用户{e.user_id}",
-                "status": e.status,
+                "status": public["status"],
                 "draw": e.draw or "main",
-                "points": float(e.tournament_points or 0),
+                "points": public["points"],
                 "prize": int(float(getattr(e, "tournament_prize", 0) or 0)),
-                "dayIndex": e.day_index,
-                "dayLabel": label_map.get(int(e.day_index or 0), f"D{e.day_index}"),
-                "timeline": timeline,
+                "dayIndex": public["dayIndex"],
+                "dayLabel": label_map.get(int(public["dayIndex"] or 0), f"D{public['dayIndex']}"),
+                "timeline": redact_timeline(timeline, finished_days),
             }
         )
+
+    def _public_sort_key(row: dict):
+        draw = (row.get("draw") or "").lower()
+        draw_rank = 0 if draw == "main" else 1 if draw == "qual" else 2
+        withdrawn_rank = 1 if (row.get("status") or "").lower() == "withdrawn" else 0
+        return (draw_rank, withdrawn_rank, -float(row.get("points") or 0), row.get("entryId") or "")
+
+    board.sort(key=_public_sort_key)
+    for i, row in enumerate(board, start=1):
+        row["rank"] = i
 
     def _is_qual_match(m: Match) -> bool:
         from app.domain.official_ladder import is_qual_round_label

@@ -201,6 +201,11 @@ export const Api = {
       request(`/tournaments/${encodeURIComponent(tournamentId)}/doubles/me`),
     );
   },
+  getDoublesBoard(tournamentId) {
+    return withAuth(() =>
+      request(`/tournaments/${encodeURIComponent(tournamentId)}/doubles/board`),
+    );
+  },
   submitDoublesDay1(tournamentId, body) {
     return withAuth(() =>
       request(`/tournaments/${encodeURIComponent(tournamentId)}/doubles/day1`, {
