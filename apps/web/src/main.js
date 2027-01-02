@@ -70,6 +70,75 @@ function formatCnDateLabel(raw) {
   return text;
 }
 
+const CN_ROUND_NUM = { 一: '1', 二: '2', 三: '3', 四: '4', 五: '5', 六: '6', 七: '7' };
+
+function cnRoundNum(raw) {
+  const text = String(raw || '').trim();
+  return CN_ROUND_NUM[text] || (/^[1-7]$/.test(text) ? text : '');
+}
+
+function compactRoundCode(board) {
+  const matches = board?.matches || [];
+  const sample = matches[0] || {};
+  const text = [
+    board?.segmentLabel,
+    board?.dayLabel,
+    board?.roundLabel,
+    sample.roundLabel,
+    sample.startHint,
+    sample.roundHint,
+  ]
+    .map((x) => String(x || '').trim())
+    .filter(Boolean)
+    .join(' ');
+  const half = /上半区/.test(text) ? '/1' : /下半区/.test(text) ? '/2' : '';
+  const part = text.match(/第([1-3一二三])段/);
+  const partSuffix = !half && part ? `/${cnRoundNum(part[1])}` : '';
+  const suffix = half || partSuffix;
+  if (board?.kind === 'doubles' || String(board?.draw || '').toLowerCase() === 'doubles') {
+    return half ? `双打${half}` : '双打';
+  }
+  const qHit =
+    text.match(/资格赛\s*Q([1-4])/i) ||
+    text.match(/资格赛第([1-4一二三四])轮/) ||
+    text.match(/\bQ([1-4])\b/i);
+  if (board?.draw === 'qual' || /资格赛/.test(text) || qHit) {
+    const n = qHit ? cnRoundNum(qHit[1]) : '';
+    return n ? `Q${n}` : 'Q';
+  }
+  let base = '';
+  if (/四分之一决赛|八强|\bQF\b/i.test(text)) base = 'QF';
+  else if (/半决赛|\bSF\b/i.test(text)) base = 'SF';
+  else if (/(^|[^一半四])决赛/.test(text) || /\bF\b/.test(text)) base = 'F';
+  else {
+    const hit = text.match(/第([一二三四五六七1-7])轮/);
+    if (hit) base = `R${cnRoundNum(hit[1])}`;
+  }
+  if (!base) {
+    const raw = String(sample.roundLabel || sample.startHint || board?.roundLabel || '')
+      .trim()
+      .toUpperCase();
+    if (/^Q[1-4]$/.test(raw)) return raw;
+    if (raw === 'QF' || raw === 'SF' || raw === 'F') base = raw;
+    else if (/^R\d+$/.test(raw)) {
+      const size = { R128: 128, R64: 64, R32: 32, R16: 16 }[raw] || 0;
+      const opening = size >= 128 ? ['R128', 'R64', 'R32', 'R16'] : size >= 64 ? ['R64', 'R32', 'R16'] : size >= 32 ? ['R32', 'R16'] : [];
+      const idx = opening.indexOf(raw);
+      base = idx >= 0 ? `R${idx + 1}` : raw;
+    }
+  }
+  return base ? `${base}${suffix}` : suffix ? `R${suffix}` : '';
+}
+
+function dateRoundCaption(boards) {
+  const codes = [];
+  for (const board of boards || []) {
+    const code = compactRoundCode(board);
+    if (code && !codes.includes(code)) codes.push(code);
+  }
+  return codes.join(' · ');
+}
+
 function formatMatchWhen(m) {
   const local = String(m?.startAtLocal || '').trim();
   const hit = local.match(/^(\d{1,2})\/(\d{1,2})(?:\s+(\d{1,2}:\d{2}))?/);
@@ -1032,7 +1101,8 @@ async function renderPickDay(params = {}) {
                 .map(
                   (d) => `
             <button type="button" class="date-btn${d.date === (current && current.date) ? ' active' : ''}" data-date="${esc(d.date)}">
-              ${esc(d.label || d.date)}
+              <span class="date-day">${esc(d.label || d.date)}</span>
+              ${dateRoundCaption(d.boards) ? `<span class="date-round">${esc(dateRoundCaption(d.boards))}</span>` : ''}
             </button>`,
                 )
                 .join('')

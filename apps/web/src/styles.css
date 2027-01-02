@@ -431,6 +431,11 @@ button {
 }
 
 .date-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 76px;
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--ink-soft);
@@ -438,6 +443,17 @@ button {
   padding: 8px 12px;
   font-weight: 600;
   cursor: pointer;
+}
+
+.date-btn .date-day {
+  line-height: 1.2;
+}
+
+.date-btn .date-round {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  opacity: 0.82;
 }
 
 .date-btn.active {
