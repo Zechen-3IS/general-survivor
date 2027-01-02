@@ -31,7 +31,11 @@ function byeRuleHint(t) {
   const mainN = Number(t.byeN || 0);
   const qualN = Number(t.qualByeN || 0);
   const dblN = Number(t.doublesByeN || 0);
-  if (!mainN && !qualN && !dblN) return '首日轮空人数待签表公布后确定';
+  const official =
+    Number(t.officialByeN || 0) + Number(t.officialQualByeN || 0) + Number(t.officialDoublesByeN || 0);
+  if (!mainN && !qualN && !dblN) {
+    return official ? '首日轮空按报名比例折算，当前为 0' : '首日轮空人数待签表公布后确定';
+  }
   return `首日轮空：正赛 ${mainN} · 资格赛 ${qualN} · 双打 ${dblN}`;
 }
 
@@ -1204,7 +1208,8 @@ async function fillDoublesTrack(tournamentId, { drawReady = false } = {}) {
     }
     const d = board || entry;
     const dayIndex = d.dayIndex || entry.dayIndex || 1;
-    hint.textContent = `${doublesStatusZh(d)} · 第 ${dayIndex} 日 · 个人分 ${d.personalPoints ?? entry.personalPoints ?? 0} · 组合线 ${d.coeffPoints ?? entry.coeffPoints ?? 0}`;
+    const seg = d.segmentLabel || d.roundLabel || `第 ${dayIndex} 段`;
+    hint.textContent = `${doublesStatusZh(d)} · ${seg} · 个人分 ${d.personalPoints ?? entry.personalPoints ?? 0} · 组合线 ${d.coeffPoints ?? entry.coeffPoints ?? 0}`;
     const partner = d.partnerNickname || entry.partnerNickname || '';
     const canPick = !!drawReady && entry.playStatus !== 'eliminated';
     actions.innerHTML = `
@@ -1357,11 +1362,7 @@ async function renderDoublesPick(params) {
           <div>
             <p class="muted" style="margin:0 0 8px"><a href="#/tournament?id=${encodeURIComponent(tournamentId)}&track=doubles">返回赛事</a></p>
             <h1>${esc(tourName)}</h1>
-            <p class="lead">双打 · 正赛${
-              dateLabelFromMatches(matches, d.localDate)
-                ? ` · ${esc(dateLabelFromMatches(matches, d.localDate))}`
-                : ` · 第 ${esc(d.dayIndex || 1)} 日`
-            } · ${esc(doublesStatusZh(d))}${locked ? ' · 已锁选' : ''}</p>
+            <p class="lead">双打 · 正赛 · ${esc(d.segmentLabel || d.roundLabel || `第 ${d.dayIndex || 1} 段`)} · ${esc(doublesStatusZh(d))}${locked ? ' · 已锁选' : ''}</p>
           </div>
         </div>
         <div class="track-switch">
@@ -1380,7 +1381,7 @@ async function renderDoublesPick(params) {
                  <label class="partner-field">队友
                    <select id="d-partner">${partnerOpts.join('')}</select>
                  </label>
-                 <p class="muted">须同时选定队友（或随机匹配）与当日主选组合。</p>`
+                 <p class="muted">须同时选定队友（或随机匹配）与本段主选组合。</p>`
               : d.partnerNickname
                 ? `<p>队友 ${esc(d.partnerNickname)}</p>`
                 : ''
