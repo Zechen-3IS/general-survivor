@@ -342,6 +342,7 @@ function entryStatusZh(status) {
   if (s === 'eliminated') return '已出局';
   if (s === 'withdrawn' || s === 'withdraw') return '已退赛';
   if (s === 'paired') return '已配对';
+  if (s === 'solo') return '单人参赛';
   if (s === 'pending_pair') return '待配对';
   if (s === 'eligible') return '待选队友';
   if (s === 'failed_pair') return '配对未成';
@@ -1595,8 +1596,9 @@ async function renderPick(params) {
 /* ---------- Tournament ---------- */
 function doublesStatusZh(d) {
   const st = d?.status;
-  if (d?.playStatus === 'eliminated' && st === 'paired') return '已出局';
+  if (d?.playStatus === 'eliminated' && (st === 'paired' || st === 'solo')) return '已出局';
   if (st === 'paired') return '已配对';
+  if (st === 'solo') return '单人参赛 · 积分减半';
   if (st === 'pending_pair') {
     return Number(d.currentPick?.partnerUserId) === Number(d.randomPartnerId ?? -1)
       ? '等待随机匹配（首日结束后配对）'
@@ -1650,8 +1652,12 @@ async function fillDoublesTrack(tournamentId, { drawReady = false } = {}) {
     const seg = d.segmentLabel || d.roundLabel || `第 ${dayIndex} 段`;
     hint.textContent = `${doublesStatusZh(d)} · ${seg} · 个人分 ${d.personalPoints ?? entry.personalPoints ?? 0} · 组合线 ${d.coeffPoints ?? entry.coeffPoints ?? 0}`;
     const partner = d.partnerNickname || entry.partnerNickname || '';
-    actions.innerHTML = partner ? `<p class="muted" style="margin:8px 0 0">队友 ${esc(partner)}</p>` : '';
-    if (entry.playStatus === 'eliminated' && entry.status === 'paired' && revive) {
+    actions.innerHTML = partner
+      ? `<p class="muted" style="margin:8px 0 0">队友 ${esc(partner)}</p>`
+      : d.status === 'solo' || entry.status === 'solo'
+        ? `<p class="muted" style="margin:8px 0 0">单人参赛只计入个人双打榜，不计入组合榜。</p>`
+        : '';
+    if (entry.playStatus === 'eliminated' && (entry.status === 'paired' || entry.status === 'solo') && revive) {
       revive.hidden = false;
       const reviveHint = document.getElementById('doubles-revive-hint');
       const reviveBtn = document.getElementById('doubles-revive-btn');
@@ -1710,9 +1716,10 @@ async function renderDoublesPick(params) {
     const matches = d.matches || [];
     const consumed = new Set(d.consumedTeamIds || []);
     const locked = !!(d.currentPick && d.currentPick.locked);
-    const eliminated = d.playStatus === 'eliminated' && d.status === 'paired';
+    const eliminated = d.playStatus === 'eliminated' && (d.status === 'paired' || d.status === 'solo');
     const canPick = !eliminated && matches.length > 0;
     const randomId = Number(d.randomPartnerId ?? -1);
+    const soloId = Number(d.soloPartnerId ?? -2);
     const savedPartner =
       d.currentPick && d.currentPick.partnerUserId != null
         ? Number(d.currentPick.partnerUserId)
@@ -1764,6 +1771,8 @@ async function renderDoublesPick(params) {
           ? Number(doublesPickDraft.partner)
           : savedPartner;
       const partnerOpts = [
+        `<option value=""${partnerChoice == null || !Number.isFinite(partnerChoice) ? ' selected' : ''}>请选择队友或参赛方式</option>`,
+        `<option value="${soloId}"${partnerChoice === soloId ? ' selected' : ''}>单人参赛（积分减半）</option>`,
         `<option value="${randomId}"${partnerChoice === randomId ? ' selected' : ''}>随机匹配</option>`,
         ...(d.partners || []).map((p) => {
           const uid = Number(p.userId);
@@ -1806,14 +1815,16 @@ async function renderDoublesPick(params) {
           <p class="muted">比分板更新后该场不可再选。系统定时抓取比分。</p>
           ${
             d.needPartner
-              ? `${d.status === 'failed_pair' ? `<p>上次互选未成功。可改选指定队友或「随机匹配」后重新提交。</p>` : ''}
+              ? `${d.status === 'failed_pair' ? `<p>上次互选未成功。可改选指定队友、「随机匹配」或「单人参赛」后重新提交。</p>` : ''}
                  <label class="partner-field">队友
                    <select id="d-partner">${partnerOpts.join('')}</select>
                  </label>
-                 <p class="muted">须同时选定队友（或随机匹配）与本段主选组合。随机匹配在本站双打首日比赛全部结束后配对。</p>`
-              : d.partnerNickname
-                ? `<p>队友 ${esc(d.partnerNickname)}</p>`
-                : ''
+                 <p class="muted">须同时选定队友、随机匹配或单人参赛，以及本段主选组合。随机匹配在本站双打首日比赛全部结束后配对；落单者改为单人参赛。单人参赛积分减半，只计入个人双打榜。</p>`
+              : d.status === 'solo'
+                ? `<p>单人参赛 · 积分减半 · 只计入个人双打榜</p>`
+                : d.partnerNickname
+                  ? `<p>队友 ${esc(d.partnerNickname)}</p>`
+                  : ''
           }
           <div class="pick-bar">
             <div class="summary-row"><span class="muted">主选</span> <strong>${esc(mainLabel)}</strong></div>
@@ -1881,6 +1892,9 @@ async function renderDoublesPick(params) {
       document.getElementById('d-use-alt-opp')?.addEventListener('change', (ev) => {
         useAltOpp = !!ev.target.checked;
       });
+      document.getElementById('d-partner')?.addEventListener('change', () => {
+        paint();
+      });
       app.querySelectorAll('#d-matches .pick-side').forEach((btn) => {
         btn.addEventListener('click', () => {
           if (locked || !canPick) return;
@@ -1926,12 +1940,12 @@ async function renderDoublesPick(params) {
         if (d.needPartner) {
           const raw = document.getElementById('d-partner')?.value;
           if (raw === '' || raw == null) {
-            toast('请选择队友或随机匹配');
+            toast('请选择队友、随机匹配或单人参赛');
             return;
           }
           payload.partnerUserId = Number(raw);
           if (!Number.isFinite(payload.partnerUserId) || payload.partnerUserId === 0) {
-            toast('请选择队友或随机匹配');
+            toast('请选择队友、随机匹配或单人参赛');
             return;
           }
         }
