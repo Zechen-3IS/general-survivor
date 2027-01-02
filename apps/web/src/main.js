@@ -1767,7 +1767,7 @@ async function renderDoublesPick(params) {
       const mainLabel = selected ? findTeam(selected.matchId, selected.teamId) : '未选 · 点组合设主选';
       const altLabel = altSelected ? findTeam(altSelected.matchId, altSelected.teamId) : '未选（可选）';
       const partnerChoice =
-        params._poll && doublesPickDraft && doublesPickDraft.key === tournamentId && doublesPickDraft.partner != null
+        doublesPickDraft && doublesPickDraft.key === tournamentId && doublesPickDraft.partner != null
           ? Number(doublesPickDraft.partner)
           : savedPartner;
       const partnerOpts = [
