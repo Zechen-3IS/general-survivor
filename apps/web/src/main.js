@@ -867,13 +867,19 @@ async function renderPickDay(params = {}) {
     app.innerHTML = shell(`<div class="panel"><p class="muted">加载选人日期…</p></div>`, '/pick-day');
   }
   try {
-    const res = await Api.getPickSlate();
+    const [res, mineRes] = await Promise.all([
+      Api.getPickSlate(),
+      Api.getMine().catch(() => ({ ok: false, data: {} })),
+    ]);
     if (!res.ok) throw new Error(res.message || '加载失败');
     const data = res.data || {};
     const dates = data.dates || [];
     const selected = params.date || data.defaultDate || (dates[0] && dates[0].date) || '';
     const current = dates.find((d) => d.date === selected) || dates[0] || null;
     const boards = current?.boards || [];
+    const myEvents = ((mineRes.ok && mineRes.data && mineRes.data.entries) || []).filter(
+      (e) => e && e.tournamentId && String(e.status || '').toLowerCase() === 'alive' && !e.tournamentFinished,
+    );
     const html = `
       <div class="page-head">
         <div>
@@ -894,6 +900,27 @@ async function renderPickDay(params = {}) {
                 .join('')
             : '<p class="muted">当前没有需要选人的日期。</p>'
         }
+      </div>
+      <div class="panel pick-my-events">
+        <h3>我报名的赛事</h3>
+        <div class="card-list">
+          ${
+            myEvents.length
+              ? myEvents
+                  .map((e) => {
+                    const href = `#/pick?entryId=${encodeURIComponent(e.id || '')}&tournamentId=${encodeURIComponent(e.tournamentId)}`;
+                    return `
+            <a class="card" href="${href}">
+              <div class="title">${esc(e.tournamentName || e.name || e.tournamentId)}
+                ${e.tour ? `<span class="pill">${esc(e.tour)}</span>` : ''}
+              </div>
+              <div class="meta">${esc(entrySummaryZh(e))} · 进入单打 / 双打选人</div>
+            </a>`;
+                  })
+                  .join('')
+              : '<p class="empty">当前没有进行中的报名赛事</p>'
+          }
+        </div>
       </div>
       ${
         current
@@ -1061,7 +1088,11 @@ async function renderPick(params) {
         `
         <div class="page-head">
           <div>
-            <p class="muted" style="margin:0 0 8px"><a href="#/pick-day">返回选人日期</a> · <a href="#/tournament?id=${encodeURIComponent(entry.tournamentId || tournamentId)}">返回赛事</a></p>
+            <p class="muted" style="margin:0 0 8px"><a href="#/pick-day">返回选人日期</a>${
+              entry.id || entryId
+                ? ` · <a href="#/my-picks?tournamentId=${encodeURIComponent(entry.tournamentId || tournamentId)}&entryId=${encodeURIComponent(entry.id || entryId)}">我的选人记录</a>`
+                : ''
+            }</p>
             <h1>${esc(tourName)}</h1>
             <p class="lead">${esc(pickMeta.lead)}${locked ? ' · 已锁选' : ''}</p>
           </div>
@@ -1297,18 +1328,7 @@ async function fillDoublesTrack(tournamentId, { drawReady = false } = {}) {
     const seg = d.segmentLabel || d.roundLabel || `第 ${dayIndex} 段`;
     hint.textContent = `${doublesStatusZh(d)} · ${seg} · 个人分 ${d.personalPoints ?? entry.personalPoints ?? 0} · 组合线 ${d.coeffPoints ?? entry.coeffPoints ?? 0}`;
     const partner = d.partnerNickname || entry.partnerNickname || '';
-    const canPick = !!drawReady && entry.playStatus !== 'eliminated';
-    actions.innerHTML = `
-      ${partner ? `<p class="muted" style="margin:8px 0 0">队友 ${esc(partner)}</p>` : ''}
-      <div class="row" style="margin-top:12px;flex-wrap:wrap;gap:8px">
-        ${
-          canPick
-            ? `<a class="btn" href="#/doubles-pick?tournamentId=${encodeURIComponent(tournamentId)}">双打选人</a>`
-            : entry.playStatus === 'eliminated'
-              ? ''
-              : `<p class="muted" style="margin:0">正赛签表公布后开放双打选人。</p>`
-        }
-      </div>`;
+    actions.innerHTML = partner ? `<p class="muted" style="margin:8px 0 0">队友 ${esc(partner)}</p>` : '';
     if (entry.playStatus === 'eliminated' && entry.status === 'paired' && revive) {
       revive.hidden = false;
       const reviveHint = document.getElementById('doubles-revive-hint');
@@ -1446,7 +1466,7 @@ async function renderDoublesPick(params) {
         `
         <div class="page-head">
           <div>
-            <p class="muted" style="margin:0 0 8px"><a href="#/tournament?id=${encodeURIComponent(tournamentId)}&track=doubles">返回赛事</a></p>
+            <p class="muted" style="margin:0 0 8px"><a href="#/pick-day">返回选人日期</a></p>
             <h1>${esc(tourName)}</h1>
             <p class="lead">双打 · 正赛 · ${esc(d.segmentLabel || d.roundLabel || `第 ${d.dayIndex || 1} 段`)} · ${esc(doublesStatusZh(d))}${locked ? ' · 已锁选' : ''}</p>
           </div>
@@ -1608,8 +1628,8 @@ async function renderDoublesPick(params) {
     const noSeat = /席位/.test(err.message || '');
     app.innerHTML = shell(
       `<div class="panel"><p class="error">${esc(noSeat ? '单打落位后自动获得本站双打席。' : err.message)}</p>
-       <p><a href="#/tournament?id=${encodeURIComponent(tournamentId)}&track=doubles">返回赛事</a></p></div>`,
-      '/',
+       <p><a href="#/pick-day">返回选人日期</a></p></div>`,
+      '/pick-day',
     );
   }
 }
@@ -1621,7 +1641,7 @@ async function renderTournament(params) {
     go('/');
     return;
   }
-  app.innerHTML = shell(`<div class="panel"><p class="muted">加载赛事与选人榜…</p></div>`, '/');
+  app.innerHTML = shell(`<div class="panel"><p class="muted">加载赛事…</p></div>`, '/');
   try {
     const [tourRes, boardRes, liveRes] = await Promise.all([
       Api.getTournament(id).catch((err) => ({ ok: false, message: err.message })),
@@ -1682,10 +1702,7 @@ async function renderTournament(params) {
       doublesRoundCode ||
       '';
     const track = trackOf(params);
-    const singlesDrawHint = /^Q/i.test(String(drawRoundCode || ''))
-      ? '所有人可查看 · 仅资格赛选手可选人'
-      : '所有人可查看 · 在局选手可选人';
-    const canPick = !!(entry && entry.status === 'alive' && entry.canPick !== false);
+    const singlesDrawHint = '所有人可查看';
     const entryTotal = boardPublished
       ? boardData.entryTotal ?? rows.length
       : 0;
@@ -1768,24 +1785,13 @@ async function renderTournament(params) {
           entry
             ? `<p>${esc(entrySummaryZh(entry, { openPlay }))}</p>
                <div class="row" style="margin-top:12px;flex-wrap:wrap;gap:8px">
-                 ${
-                   canPick
-                     ? `<a class="btn" href="#/pick?entryId=${encodeURIComponent(entry.id || '')}&tournamentId=${encodeURIComponent(id)}">单打选人</a>`
-                     : entry.status === 'alive' && entry.pickBlockedReason
-                       ? `<p class="muted" style="margin:0">${esc(entry.pickBlockedReason)}</p>`
-                       : ''
-                 }
-                 <a class="btn ghost" href="#/my-picks?tournamentId=${encodeURIComponent(id)}&entryId=${encodeURIComponent(entry.id || '')}">我的选人记录</a>
                  <button class="btn danger" id="withdraw">退赛</button>
                </div>`
             : canRegister
               ? `<button class="btn" id="register">报名</button>`
               : openPlay
                 ? `<p>${esc(t.openPlayHint || t.registerBlockedReason || '本站不开放报名，首日选人即参赛')}</p>
-                   <div class="row" style="margin-top:12px">
-                     <a class="btn" href="#/pick?tournamentId=${encodeURIComponent(id)}">进入单打选人</a>
-                   </div>
-                   <p class="muted" style="margin-top:8px">提交首日主选后即视为正式参赛，并获得本站双打席。</p>`
+                   <p class="muted" style="margin-top:8px">请到「选人」页提交首日主选。提交后即视为正式参赛，并获得本站双打席。</p>`
                 : tourRes.ok
                   ? `<p class="muted">${esc(t.registerBlockedReason || '当前不可报名')}</p>`
                   : ''
@@ -1884,7 +1890,7 @@ async function renderTournament(params) {
 /* ---------- My picks / Board ---------- */
 async function renderMyPicks(params) {
   if (!requireAuth('/my-picks')) return;
-  app.innerHTML = shell(`<div class="panel"><p class="muted">加载选人轨迹…</p></div>`, '/');
+  app.innerHTML = shell(`<div class="panel"><p class="muted">加载选人轨迹…</p></div>`, '/pick-day');
   try {
     const res = await Api.getPickHistory(params.entryId, params.tournamentId);
     const data = res.data || {};
@@ -1897,6 +1903,7 @@ async function renderMyPicks(params) {
       `
       <div class="page-head">
         <div>
+          <p class="muted" style="margin:0 0 8px"><a href="#/pick-day">返回选人日期</a></p>
           <h1>${esc(tourName)}</h1>
           <p class="lead">${esc(entryLead)}</p>
         </div>
@@ -1922,12 +1929,12 @@ async function renderMyPicks(params) {
           }
         </div>
       </div>`,
-      '/',
+      '/pick-day',
     );
   } catch (err) {
     app.innerHTML = shell(
       `<div class="panel"><p class="error">${esc(err.message)}</p></div>`,
-      '/',
+      '/pick-day',
     );
   }
 }

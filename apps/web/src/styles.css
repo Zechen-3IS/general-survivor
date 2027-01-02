@@ -446,6 +446,14 @@ button {
   color: #fff;
 }
 
+.pick-my-events {
+  margin-top: 16px;
+}
+
+.pick-my-events h3 {
+  margin: 0 0 4px;
+}
+
 .pick-day-boards {
   display: grid;
   gap: 16px;
