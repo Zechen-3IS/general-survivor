@@ -1413,7 +1413,7 @@ async function renderPick(params) {
         <div class="track-switch">
           <div class="seg">
             <a href="${singlesPickHref(entry.id || entryId, entry.tournamentId || tournamentId, md.dayIndex || dayIndex)}" class="active">单打选人</a>
-            <a href="#/doubles-pick?tournamentId=${encodeURIComponent(entry.tournamentId || tournamentId)}">双打选人</a>
+            <a href="#/doubles-pick?tournamentId=${encodeURIComponent(entry.tournamentId || tournamentId)}${md.dayIndex || dayIndex ? `&dayIndex=${encodeURIComponent(md.dayIndex || dayIndex)}` : ''}">双打选人</a>
           </div>
         </div>
         <div class="panel">
@@ -1683,7 +1683,8 @@ async function fillDoublesTrack(tournamentId, { drawReady = false } = {}) {
 
 async function renderDoublesPick(params) {
   const tournamentId = params.tournamentId || params.id || '';
-  if (!requireAuth(`/doubles-pick?tournamentId=${tournamentId}`)) return;
+  const dayIndex = params.dayIndex || '';
+  if (!requireAuth(`/doubles-pick?tournamentId=${tournamentId}${dayIndex ? `&dayIndex=${dayIndex}` : ''}`)) return;
   if (!tournamentId) {
     go('/');
     return;
@@ -1695,7 +1696,7 @@ async function renderDoublesPick(params) {
   try {
     const [tourRes, boardRes] = await Promise.all([
       Api.getTournament(tournamentId).catch((err) => ({ ok: false, message: err.message })),
-      Api.getDoublesPickBoard(tournamentId),
+      Api.getDoublesPickBoard(tournamentId, dayIndex || undefined),
     ]);
     if (!boardRes.ok) throw new Error(boardRes.message || '加载失败');
     const d = boardRes.data || {};
@@ -1931,7 +1932,7 @@ async function renderDoublesPick(params) {
         try {
           const r = await Api.submitDoublesPick(tournamentId, payload);
           toast((r.data && r.data.message) || '已提交');
-          renderDoublesPick({ tournamentId });
+          renderDoublesPick({ tournamentId, dayIndex });
         } catch (err) {
           toast(err.message || '提交失败');
         }
@@ -1939,7 +1940,7 @@ async function renderDoublesPick(params) {
     };
 
     paint();
-    startPickRefresh('/doubles-pick', { tournamentId });
+    startPickRefresh('/doubles-pick', { tournamentId, dayIndex });
   } catch (err) {
     const noSeat = /席位/.test(err.message || '');
     app.innerHTML = shell(

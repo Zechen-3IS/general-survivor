@@ -238,9 +238,10 @@ export const Api = {
       `/rankings/doubles/teams?tour=${encodeURIComponent(tour)}&limit=${limit}`,
     ).then(ensureOk);
   },
-  getDoublesPickBoard(tournamentId) {
+  getDoublesPickBoard(tournamentId, dayIndex) {
+    const q = dayIndex ? `?dayIndex=${encodeURIComponent(dayIndex)}` : '';
     return withAuth(() =>
-      request(`/tournaments/${encodeURIComponent(tournamentId)}/doubles/pick-board`),
+      request(`/tournaments/${encodeURIComponent(tournamentId)}/doubles/pick-board${q}`),
     );
   },
   submitDoublesPick(tournamentId, body) {
